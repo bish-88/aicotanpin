@@ -135,6 +135,10 @@ tbody tr:last-child td{border-bottom:0}
 .hm div{border-radius:4px;padding:5px 2px;text-align:center;min-width:0;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .hm .h{font-weight:800;color:var(--ink-2);background:transparent}
 .hm .rl{text-align:left;font-weight:700;color:var(--ink-2);background:transparent;padding-left:0;font-size:10.5px;line-height:1.3}
+.wxg{display:grid;grid-template-columns:minmax(78px,1.3fr) repeat(5,minmax(0,1fr));gap:6px 6px;font-size:12px;align-items:center;font-variant-numeric:tabular-nums}
+.wxg>div{text-align:right;min-width:0;overflow-wrap:anywhere;line-height:1.35}
+.wxg .h{font-size:10.5px;color:var(--ink-3);font-weight:700}
+.wxg .rl{text-align:left;font-weight:700;color:var(--ink-2);font-size:11.5px}
 /* 横棒 */
 .bars{display:flex;flex-direction:column;gap:6px}
 .bar{display:grid;grid-template-columns:minmax(70px,30%) minmax(0,1fr) auto;gap:8px;align-items:center;font-size:12px;cursor:pointer;border-radius:6px;padding:2px 4px}
@@ -266,6 +270,10 @@ dialog::backdrop{background:rgba(15,23,42,.45)}
       <p class="warnbox">各曜日は28日のうち4日分しかありません。1日の特売・天候・納品の乱れで大きく動くため、曜日別の提案は「目安」として2週間ごとに見直してください。単品の曜日セルで薄く表示しているものは、その曜日の発注が3日未満で信頼度が低いものです。</p>
     </div>
     <div class="sec">
+      <div class="sh"><span class="lbl">WEATHER</span><h2>天気・気温と客数・廃棄</h2><p>28日の店舗×日データ。％は全日平均との差。日別データは店舗合計のため、カテゴリ選択は反映されません。天気の日数が少ないため目安です</p></div>
+      <div class="panel" id="wx"></div>
+    </div>
+    <div class="sec">
       <div class="sh"><span class="lbl">REBALANCE</span><h2>曜日で調整する商品</h2><p>廃棄も品切れも出ている単品（総量は維持して曜日で振り替え）と、曜日別の+1／−1を提案した単品</p></div>
       <div id="ff-dow"></div>
       <div class="cards pc-table" id="c-dow"></div>
@@ -379,6 +387,16 @@ const isDefault = () => Object.keys(DEFAULTS).every((k) => +SET[k] === +DEFAULTS
 const toObj = (arr) => { const o = {}; STAT.forEach((k, i) => { o[k] = arr[i] || 0; }); return o; };
 const ITEMS = D.items.rows.map((r, id) => ({id, st: r[0], dept: r[1], cls: r[2], cat: r[3], name: r[4], T: toObj(r[5]), med: r[6], P: r[7].map(toObj), W: r[8].map(toObj)}));
 const CATS = META.categories;
+// 店舗×日の客数・天気（客数は店舗全体の来店客数。AICO以外の買い物客も含む）
+const DAYS = (D.days ? D.days.rows : []).map((r) => { const o = {}; D.days.cols.forEach((c, i) => { o[c] = r[i]; }); return o; });
+const dayIn = (d, pi) => (!ST.store || d['店舗名'] === ST.store) && (pi === 'all' || d['期間'] === PERIODS[pi]['期間']);
+function custAgg(pi, pred) {
+  const ds = DAYS.filter((d) => dayIn(d, pi) && d['客数'] != null && (!pred || pred(d)));
+  const dates = new Set(ds.map((d) => d['日付']));
+  const c = ds.reduce((a, d) => a + d['客数'], 0);
+  return {cust: c, storeDays: ds.length, dates: dates.size, perDay: div(c, dates.size), perStoreDay: div(c, ds.length),
+    sales: ds.reduce((a, d) => a + d['販売高'], 0), waste: ds.reduce((a, d) => a + d['廃棄高'], 0), qs: ds.reduce((a, d) => a + d['販売数'], 0), qw: ds.reduce((a, d) => a + d['廃棄数'], 0)};
+}
 const hasData = new Set(ITEMS.map((x) => x.st));
 
 // ---------- 単品の判定 ----------
@@ -552,7 +570,10 @@ function renderOverview(sc) {
     kpi('inc', '発注増 候補', String(inc.length), '品', [`うち優先度「高」${inc.filter((x) => x.prio === 3).length}品`]),
     kpi('dec', '発注減 候補', String(dec.length), '品', [`直近も廃棄 ${dec.filter((x) => x.curWaste > 0).length}品／曜日調整 ${dw.length}品`]),
     kpi('inc', '推定 売上機会損失（28日・上限）', yen(opp), '', [`1日あたり ${yen(opp / TOTAL_DAYS)}。確定売上ではありません`]),
-    kpi('dec', '廃棄削減可能額の目安（28日）', yen(cut), '', [`1日あたり ${yen(cut / TOTAL_DAYS)}。推奨どおり減らした場合の上限`]));
+    kpi('dec', '廃棄削減可能額の目安（28日）', yen(cut), '', [`1日あたり ${yen(cut / TOTAL_DAYS)}。推奨どおり減らした場合の上限`]),
+    (() => { const K = custAgg(pi), Kc = custAgg(ci), Kp = pj == null ? null : custAgg(pj); const g = Kp ? div(Kc.perDay - Kp.perDay, Kp.perDay) : null;
+      return kpi('', '1日平均 客数（店舗全体）', n0(K.perDay), '人', [h('span', dirCls(g, false), sgnPct(g)), ' 前週比。AICO以外の客も含む']); })(),
+    (() => { const K = custAgg(pi); return kpi('', '客1人あたり AICO販売高', yen(div(A['販売高'], K.cust)), '', [`客1,000人あたり廃棄高 ${yen(div(A['廃棄高'], K.cust / 1000))}`]); })());
 
   // 優先対応
   const box = $('prio'); box.replaceChildren();
@@ -613,12 +634,23 @@ function renderComments(sc) {
     const dws = DOW.map((d, i) => ({d, w: sc.reduce((a, x) => a + x.W[i]['廃棄高'], 0) / (META.dow_days[d] || 1)})).sort((a, b) => b.w - a.w);
     const avg = dws.reduce((a, x) => a + x.w, 0) / dws.length;
     if (avg > 0) cause.push([fact(), `廃棄高は ${dws[0].d}・${dws[1].d}曜が多い（1日 ${yen(dws[0].w)}・${yen(dws[1].w)}、平均 ${yen(avg)}）。`, guess(), '曜日による客数の差に発注が合っていない可能性']);
+    // 客数との関係（曜日・雨）
+    const cd = DOW.map((d, i) => { const K = custAgg('all', (x) => x['曜日'] === d); const w = sc.reduce((a, x) => a + x.W[i]['廃棄数'], 0); return {d, cust: K.perDay, wk: div(w, K.cust / 1000)}; }).filter((x) => x.cust != null && x.wk != null);
+    if (cd.length === 7) {
+      const ac = cd.reduce((a, x) => a + x.cust, 0) / 7, aw = cd.reduce((a, x) => a + x.wk, 0) / 7, top = cd.slice().sort((a, b) => b.wk - a.wk)[0];
+      if (aw > 0) cause.push([fact(), `客1,000人あたりの廃棄数は${top.d}曜が最も多い（${n1(top.wk)}個、平均 ${n1(aw)}個）。${top.d}曜の客数は平均比 ${sgnPct(div(top.cust - ac, ac)).replace(/^[▲▼±] /, '')}。`, guess(), top.cust < ac ? '客数が少ない曜日に、他の曜日と同じ量を発注している可能性' : '客数は多いが、発注がそれ以上に多い可能性']);
+    }
+    const rain = custAgg('all', (x) => x['降水量'] >= 1), dry = custAgg('all', (x) => x['降水量'] === 0);
+    if (rain.storeDays && dry.storeDays) {
+      const rc = div(rain.perStoreDay - dry.perStoreDay, dry.perStoreDay), rw = div(div(rain.waste, rain.storeDays) - div(dry.waste, dry.storeDays), div(dry.waste, dry.storeDays));
+      cause.push([fact(), `雨の日（${rain.dates}日）は雨なしの日と比べ、客数 ${sgnPct(rc).replace(/^[▲▼±] /, '')}・1店1日の廃棄高 ${sgnPct(rw).replace(/^[▲▼±] /, '')}（店舗合計）。`, Math.abs(rc) >= 0.03 ? guess() : null, Math.abs(rc) >= 0.03 ? '天気予報を見て発注を調整する余地がある可能性（日数が少ないため目安）' : null]);
+    }
     const cats = CATS.map((c) => ({c, w: sc.filter((x) => x.cat === c).reduce((a, x) => a + x.T['廃棄高'], 0)})).sort((a, b) => b.w - a.w).filter((x) => x.w > 0);
     if (cats.length && !ST.cat) cause.push([fact(), `廃棄高の大きいカテゴリ：${cats.slice(0, 3).map((x) => `${x.c} ${yen(x.w)}`).join('、')}。`]);
     const cont = sc.filter((x) => x.type === 'dec' && x.sub === 'cont');
     if (cont.length) cause.push([fact(), `少額でも廃棄が繰り返し出ている単品が${cont.length}品（${cont.slice(0, 2).map((x) => x.name).join('、')}など）。`, guess(), '最低陳列数を確保するための発注が余っている可能性']);
   }
-  cause.push([h('span', 'tg', '制約'), '在庫数・納品時刻・値引き・客数はこのデータでは確認できないため、原因は断定していません。']);
+  cause.push([h('span', 'tg', '制約'), '納品時刻・値引き・陳列量はデータになく、在庫数は記録の意味が確認できないため参考扱いです。原因は断定していません。']);
   card('? 廃棄の主な原因候補', cause);
 
   // チャンス
@@ -766,7 +798,7 @@ function renderList(key) {
     if (it.why) c.append(h('p', 'why', it.why));
     const mg = h('div', 'mg');
     const cells = key === 'inc' ? [['17時前品切率', pct(it.earlyRate, 0)], ['品切時刻 中央', hm(it.med)], ['昼前品切', it.T['昼前品切'] + '日'], ['販売数', n0(it.T['販売数'])], ['1日平均仕入', n1(it.avgBuy)], ['廃棄（率）', `${it.T['廃棄数']}（${pct(it.wasteRate ?? 0, 0)}）`], ['前週→直近 品切', weekTxt(it, 'early').text], ['機会損失(推定)', yen(it.opp)], ['発注日', it.orderDays + '日']]
-      : key === 'dec' ? [['廃棄数', it.T['廃棄数'] + '個'], ['廃棄高', yen(it.T['廃棄高'])], ['廃棄率', pct(it.wasteRate)], ['廃棄発生日', `${it.T['廃棄日']}/${it.orderDays}日`], ['1日平均仕入', n1(it.avgBuy)], ['前週→直近 廃棄', weekTxt(it, 'waste').text], ['17時前品切', it.T['早期品切'] + '日'], ['削減目安', yen(it.cutYen)], ['販売数', n0(it.T['販売数'])]]
+      : key === 'dec' ? [['廃棄数', it.T['廃棄数'] + '個'], ['廃棄高', yen(it.T['廃棄高'])], ['廃棄率', pct(it.wasteRate)], ['廃棄発生日', `${it.T['廃棄日']}/${it.orderDays}日`], ['1日平均仕入', n1(it.avgBuy)], ['前週→直近 廃棄', weekTxt(it, 'waste').text], ['17時前品切', it.T['早期品切'] + '日'], ['削減目安', yen(it.cutYen)], ['記録在庫（参考）', it.T['在庫記録日'] ? n1(it.T['在庫合計'] / it.T['在庫記録日']) + '個' : '記録なし']]
       : [['販売数', n0(it.T['販売数'])], ['廃棄（率）', `${it.T['廃棄数']}（${pct(it.wasteRate ?? 0, 0)}）`], ['17時前品切率', pct(it.earlyRate, 0)], ['1日平均仕入', n1(it.avgBuy)], ['廃棄発生日', it.T['廃棄日'] + '日'], ['発注日', it.orderDays + '日']];
     cells.forEach(([a, b]) => mg.append(rich(h('div'), [a, ['b', null, b]])));
     c.append(mg);
@@ -809,6 +841,11 @@ function renderDow(sc) {
     const chk = sc.filter((x) => (x.type === 'dow') && x.dows[i].rec === 'x').length;
     return {d, days, sales: div(s['販売数'], days), buy: div(s['仕入数'], days), waste: div(s['廃棄数'], days), wasteYen: div(s['廃棄高'], days), early: div(s['早期品切'], s['発注日']), plus, minus, chk};
   });
+  cols.forEach((c, i) => {
+    const K = custAgg('all', (d) => d['曜日'] === c.d), s = {};
+    ['販売数', '廃棄数'].forEach((k) => { s[k] = sc.reduce((a, x) => a + x.W[i][k], 0); });
+    c.cust = div(K.cust, K.dates); c.salesK = div(s['販売数'], K.cust / 1000); c.wasteK = div(s['廃棄数'], K.cust / 1000);
+  });
   const head = (t) => box.append(h('div', 'h', t));
   head(''); cols.forEach((c) => head(c.d));
   const row = (label, key, fmt, color) => {
@@ -817,15 +854,40 @@ function renderDow(sc) {
     cols.forEach((c) => { const v = c[key], e = h('div', null, v == null ? '—' : fmt(v)); if (v != null && mx > mn) e.style.background = `color-mix(in srgb, ${color} ${Math.round(8 + 42 * (v - mn) / (mx - mn))}%, transparent)`; box.append(e); });
   };
   const k = (v) => v >= 1000 ? (v / 1000).toFixed(1) + '千' : n0(v);
+  row('平均客数/日', 'cust', k, 'var(--accent)');
   row('平均販売数/日', 'sales', k, 'var(--band)');
   row('平均仕入数/日', 'buy', k, 'var(--band)');
   row('廃棄数/日', 'waste', (v) => v >= 100 ? n0(v) : n1(v), 'var(--dec-fill)');
   row('廃棄高/日（円）', 'wasteYen', k, 'var(--dec-fill)');
   row('17時前品切れ頻度', 'early', (v) => pct(v, 0), 'var(--inc-fill)');
+  row('客千人あたり販売数', 'salesK', (v) => n0(v), 'var(--band)');
+  row('客千人あたり廃棄数', 'wasteK', (v) => n1(v), 'var(--dec-fill)');
   box.append(h('div', 'rl', '推奨調整（品数）'));
   cols.forEach((c) => { const e = h('div'); e.style.lineHeight = '1.35'; rich(e, [c.plus ? h('b', 'pos', `+${c.plus}`) : null, c.plus && c.minus ? h('br') : null, c.minus ? h('b', 'neg', `−${c.minus}`) : null, !c.plus && !c.minus ? h('span', 'muted', '維持') : null]); e.title = `${c.d}曜：+1 提案 ${c.plus}品／−1 提案 ${c.minus}品／要確認 ${c.chk}品`; box.append(e); });
   box.append(h('div', 'rl', '信頼度'));
   cols.forEach((c) => box.append(h('div', 'small muted', c.days < 4 ? '低' : `${c.days}日`)));
+  renderWeather();
+}
+// 天気・気温と客数・廃棄（日別データは店舗合計のため、カテゴリ選択は反映しない）
+function renderWeather() {
+  const box = $('wx'); box.replaceChildren();
+  const ds = DAYS.filter((d) => dayIn(d, 'all'));
+  if (!ds.length) { box.append(h('p', 'muted', 'データなし')); return; }
+  const temps = [...new Set(DAYS.map((d) => d['日付'] + '|' + d['最高気温']))].map((x) => +x.split('|')[1]).filter(isFinite).sort((a, b) => a - b);
+  const med = temps[Math.floor(temps.length / 2)];
+  const groups = [['雨なし（降水量0mm）', (d) => d['降水量'] === 0], ['雨（降水量1mm以上）', (d) => d['降水量'] >= 1],
+    [`最高気温 ${med}℃未満`, (d) => d['最高気温'] < med], [`最高気温 ${med}℃以上`, (d) => d['最高気温'] >= med]];
+  const base = custAgg('all');
+  const tbl = h('div', 'wxg');
+  [['', 'h'], ['日数', 'h'], ['客数/店・日', 'h'], ['AICO販売高/客1人', 'h'], ['廃棄高/店・日', 'h'], ['廃棄率', 'h']].forEach(([t, c]) => tbl.append(h('div', c, t)));
+  for (const [label, f] of groups) {
+    const K = custAgg('all', f);
+    const cells = [label, `${K.dates}日`, n0(K.perStoreDay), yen(div(K.sales, K.cust)), yen(div(K.waste, K.storeDays)), pct(div(K.qw, K.qs + K.qw))];
+    const ref = [null, null, base.perStoreDay, div(base.sales, base.cust), div(base.waste, base.storeDays), null];
+    const vals = [null, null, K.perStoreDay, div(K.sales, K.cust), div(K.waste, K.storeDays), null];
+    cells.forEach((t, i) => { const e = h('div', i === 0 ? 'rl' : null, t); if (ref[i] && vals[i] != null) { const r = vals[i] / ref[i] - 1; const sp = h('span', 'small ' + (Math.abs(r) < 0.02 ? 'muted' : (i === 4 ? (r > 0 ? 'neg' : 'pos') : (r > 0 ? 'pos' : 'neg'))), ` ${r >= 0 ? '+' : '−'}${Math.abs(r * 100).toFixed(0)}%`); e.append(h('br'), sp); } tbl.append(e); });
+  }
+  box.append(tbl);
 }
 
 // ---------- 詳細（カテゴリ・共通商品・推移・定義） ----------
@@ -890,7 +952,11 @@ function renderDetail() {
     '販売終了・期間限定：直近週（12/7-13）に発注がない単品。今の発注は変えず、次回の販促時の初回発注を控えめにする対象として通常商品と分けています。',
     `優先度：発注増は直近週も早い品切れが2日以上かつ${SET.lunch_hour}時前の品切れが3割以上で「高」。発注減は直近週も廃棄が2個以上（または廃棄があり28日の廃棄高2,000円以上）で「高」。`,
     '推定売上機会損失＝17時前に品切れした日数×1個×単価。「あと1個売れた」とみなした上限の目安で、確定した売上ではありません。廃棄削減可能額の目安＝推奨どおり減らした個数（上限は実際の廃棄数）×廃棄単価。',
-    '制約：在庫数、納品時刻・便、値引き、客数、陳列量はデータにないため考慮していません。品切れ後の本当の需要も観測できません。天気コードは意味が不明のため使っていません。',
+    '客数：元CSVの「客数」（店舗×日で1つの値、店舗全体の来店客数でAICO以外の客も含む）。全112店舗日で欠損なし。客千人あたりの販売・廃棄で、客数の差をならして比較しています。',
+    '天気：「降水量」「最高気温」は全日あり（4店で同じ値＝地域の値）。雨（1mm以上）と雨なし、最高気温の中央値で分けて比較。「天気」のコードは意味の対応表がないため使っていません。',
+    '在庫数：仕入・販売のある行の約73%にだけ値があり、品切れした日にも平均2個以上の在庫が記録され、マイナス値（356行）もあるため、閉店時の売場在庫とは確認できません。判定には使わず、発注減の単品に「記録在庫（参考）」として表示するだけにしています。',
+    '値のない列：扱い登録SKU数・販売数DEPT構成比・廃棄高構成比・荒利益高前年比・週開始日・年月はすべて空欄（*）。荒利益高・販売率・廃棄率は販売のある行にあり、粗利率・販売率・廃棄率の計算に使っています。',
+    '制約：納品時刻・便、値引き、陳列量はデータにないため考慮していません。品切れ後の本当の需要も観測できません。',
   ].forEach((t) => defs.append(h('li', null, t)));
   $('srcNote').textContent = `データ：${META.input}（scripts/build_report_data.py で生成）`;
 }

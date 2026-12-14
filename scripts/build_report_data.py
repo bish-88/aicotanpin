@@ -52,6 +52,7 @@ CATEGORIES = ['弁当', 'チルド弁当', '常温寿司', 'おにぎり', '調�
               '菓子パン', '惣菜パン', '健康・機能性ベーカリー', 'カット野菜', 'カットフルーツ']
 DOW = '月火水木金土日'
 NUM_COLS = ['仕入数', '販売数', '廃棄数', '廃棄高', '販売高', '荒利益高', '品切回数']
+DAY_COLS = ['客数', '降水量', '最高気温', '最低気温', '湿度']   # 店舗×日で1つの値（全単品の行に同じ値）
 
 
 def r0(v, n=0):
@@ -81,6 +82,9 @@ def load(paths):
     d = d[d['期間'].notna()].copy()
     for c in NUM_COLS:
         d[c] = pd.to_numeric(d[c], errors='coerce').fillna(0)
+    for c in DAY_COLS + ['在庫数']:
+        d[c] = pd.to_numeric(d[c], errors='coerce')   # '*' は欠損のまま（0にしない）
+    d['天気コード'] = d['天気'].astype(str).str.strip("'") if '天気' in d else None
     d['soT'] = d['品切時刻'].map(to_min)
     d['曜日'] = d.date.dt.dayofweek.map(lambda i: DOW[i])
     d['早期品切'] = ((d.品切回数 > 0) & (d.soT < EARLY_SOLDOUT_MIN) & (d.販売数 > 0)).astype(int)
@@ -133,6 +137,7 @@ def build(d, input_label):
 
     # 画面側で判定基準を変えて再判定するための明細（店舗×単品の合計・期間別・曜日別）
     out['items'] = build_items(d)
+    out['days'] = build_days(d)
     out['meta'] = {
         'stores': STORES, 'periods': [{'期間': p, '開始': s, '終了': e, '日数': int(nd.get(p, 0))} for p, s, e in PERIODS],
         'prev': PREV, 'cur': CUR, 'categories': CATEGORIES, 'class_map': CLASS_MAP,
@@ -146,7 +151,22 @@ def build(d, input_label):
     return out
 
 
-ITEM_STATS = ['仕入数', '販売数', '廃棄数', '廃棄高', '販売高', '荒利益高', '発注日', '早期品切', '昼前品切', '品切日', '廃棄日']
+ITEM_STATS = ['仕入数', '販売数', '廃棄数', '廃棄高', '販売高', '荒利益高', '発注日', '早期品切', '昼前品切', '品切日', '廃棄日',
+              '在庫記録日', '在庫合計']
+
+
+def build_days(d):
+    """店舗×日の客数・天気と、AICO単品の販売・廃棄の合計。客数は店舗全体の客数（AICO以外も含む）。"""
+    g = d.groupby(['店舗名', 'date'])
+    day = g[DAY_COLS].first().join(g['天気コード'].first()).join(g['期間'].first()).join(g['曜日'].first())
+    day = day.join(g[['販売高', '廃棄高', '販売数', '廃棄数']].sum()).reset_index()
+    cols = ['店舗名', '日付', '期間', '曜日', '客数', '降水量', '最高気温', '最低気温', '湿度', '天気コード', '販売高', '廃棄高', '販売数', '廃棄数']
+    rows = []
+    for r in day.itertuples():
+        rows.append([r.店舗名, r.date.strftime('%Y-%m-%d'), r.期間, r.曜日] +
+                    [None if pd.isna(v) else (int(v) if float(v).is_integer() else float(v)) for v in (r.客数, r.降水量, r.最高気温, r.最低気温, r.湿度)] +
+                    [r.天気コード, int(r.販売高), int(r.廃棄高), int(r.販売数), int(r.廃棄数)])
+    return {'cols': cols, 'rows': rows}
 
 
 def build_items(d):
@@ -158,6 +178,8 @@ def build_items(d):
     d['昼前品切'] = ((d.品切回数 > 0) & (d.soT < LUNCH_PEAK_MIN) & (d.販売数 > 0)).astype(int)
     d['品切日'] = ((d.品切回数 > 0) & (d.販売数 > 0)).astype(int)
     d['廃棄日'] = (d.廃棄数 > 0).astype(int)
+    d['在庫記録日'] = d['在庫数'].notna().astype(int)        # 在庫数は一部の行にしかない（意味は docs/指標定義.md）
+    d['在庫合計'] = d['在庫数'].fillna(0)
     k = ['店舗名', 'DEPT名', 'CLASS名', '報告カテゴリ', '商品名']
     d['報告カテゴリ'] = d['報告カテゴリ'].fillna('（対応なし）')
     med = d.groupby(k).soT.median()   # judge_items の「品切時刻中央」と同じ定義
@@ -304,7 +326,7 @@ def main():
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     for name, rows in data.items():
-        if name in ('items', 'meta'):
+        if name in ('items', 'meta', 'days'):
             (out / f'{name}.json').write_text(json.dumps(rows, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
             continue
         (out / f'{name}.json').write_text(json.dumps({'rows': rows, 'input': label}, ensure_ascii=False, indent=1),
