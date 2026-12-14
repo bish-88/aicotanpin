@@ -44,6 +44,21 @@ const ok = (cond, msg) => { console.log((cond ? 'OK   ' : 'FAIL ') + msg); if (!
     const opp = J('chance_items').reduce((a, x) => a + x['機会売上'], 0);
     ok(Math.abs(opp - r.opp) < 5, `機会損失の合計 ${Math.round(r.opp)} がスクリプト ${Math.round(opp)} と一致`);
     console.log(`     継続廃棄（追加分）${r.cont}品`);
+    // DIV／DEPT／CLASS／SUBCLASS：各分類の合計が全体と一致し、絞り込みがKPIの対象に効く
+    const h = await p.evaluate(() => {
+      const A = window.AICO_APP, I = A.ITEMS, tot = A.agg(I, 'all')['廃棄高'];
+      const lv = ['div', 'dept', 'cls', 'scl'].map((l) => { const g = A.groupsOf(l, I); return {l, n: g.length, sum: g.reduce((a, v) => a + A.agg(I.filter((x) => x[l] === v), 'all')['廃棄高'], 0)}; });
+      const nested = I.every((x) => I.filter((y) => y.cls === x.cls).every((y) => y.dept === x.dept && y.div === x.div));
+      A.ST.lv = 'dept'; A.ST.cat = '米飯'; A.render();
+      const k = document.getElementById('kTitle').textContent;
+      const exp = A.agg(I.filter((x) => x.dept === '米飯'), 'all').wasteDay;
+      const shown = [...document.querySelectorAll('#kpis .kpi')].find((e) => /1日平均 廃棄高/.test(e.textContent)).querySelector('.v').textContent;
+      A.ST.cat = ''; A.ST.lv = 'cat'; A.render();
+      return {tot, lv, nested, k, exp: '¥' + Math.round(exp).toLocaleString('ja-JP'), shown};
+    });
+    h.lv.forEach((x) => ok(Math.abs(x.sum - h.tot) < 1, `${x.l}：${x.n}分類の廃棄高合計が全体 ${Math.round(h.tot)} と一致`));
+    ok(h.nested, 'CLASS は1つの DEPT・DIV にだけ属する（階層が入れ子）');
+    ok(/DEPT 米飯/.test(h.k) && h.shown === h.exp, `DEPT 米飯で絞ると KPI（1日廃棄高 ${h.shown}）が米飯だけの集計 ${h.exp} になる`);
     ok(errs.length === 0, 'コンソールエラーなし ' + errs.join(' / '));
     await p.close();
   }
@@ -64,13 +79,26 @@ const ok = (cond, msg) => { console.log((cond ? 'OK   ' : 'FAIL ') + msg); if (!
       ok(m.sw <= m.vw && m.over.length === 0, `${w}px ${pages[i]}：横スクロールなし（scrollWidth ${m.sw} / ${m.vw}）${m.over.length ? ' はみ出し:' + m.over.join(',') : ''}`);
       if (OUT) await p.screenshot({path: path.join(OUT, `${w}_${pages[i]}.png`), fullPage: true});
     }
+    // 詳細の集計単位タブ（報告カテゴリ／DIV／DEPT／CLASS／SUBCLASS）
+    for (let t = 1; t <= 5; t++) {
+      await p.click(`#lvTabs button:nth-child(${t})`); await p.waitForTimeout(80);
+      const m = await p.evaluate(() => ({sw: document.documentElement.scrollWidth, vw: document.documentElement.clientWidth, rows: document.querySelectorAll('#catTable tr').length, th: document.getElementById('catTh').textContent}));
+      ok(m.sw <= m.vw && m.rows > 0, `${w}px 詳細 ${m.th}タブ：${m.rows}行・横スクロールなし`);
+      if (OUT) await p.screenshot({path: path.join(OUT, `${w}_detail_${m.th}.png`), fullPage: false});
+    }
+    // CLASS タブの行を押すと、その CLASS で絞り込まれる
+    await p.click('#lvTabs button:nth-child(4)');
+    await p.click(w >= 1024 ? '#catTable tr:first-child' : '#catCards .cc:first-child'); await p.waitForTimeout(80);
+    const f = await p.evaluate(() => ({v: document.getElementById('fCat').value, lv: window.AICO_APP.ST.lv}));
+    ok(f.lv === 'cls' && f.v.startsWith('cls\t'), `${w}px CLASS の行を押すと上部の分類が ${f.v.replace('\t', '：')} に切り替わる`);
+    await p.selectOption('#fCat', ''); await p.click('#lvTabs button:nth-child(1)');
     // 店舗・期間・カテゴリを切り替えてもエラーが出ない
     for (const s of ['豊中服部元町一丁目', '吹田豊津中学校前', '新御堂筋上新田', '吹田青山台三丁目', '']) {
-      await p.selectOption('#fStore', s); await p.selectOption('#fPer', '1'); await p.selectOption('#fCat', 'おにぎり');
+      await p.selectOption('#fStore', s); await p.selectOption('#fPer', '1'); await p.selectOption('#fCat', ['cat\tおにぎり', 'div\tデリカ', 'dept\t米飯', 'cls\tおにぎり', 'scl\tサンドイッチ'][s.length % 5]);
       for (let i = 0; i < 5; i++) { await p.click(w >= 1024 ? `#tabs button:nth-child(${i + 1})` : `#bnav button:nth-child(${i + 1})`); }
       await p.selectOption('#fPer', 'all'); await p.selectOption('#fCat', '');
     }
-    ok(errs.length === 0, `${w}px 店舗・期間・カテゴリ切り替えでエラーなし ${errs.join(' / ')}`);
+    ok(errs.length === 0, `${w}px 店舗・期間・分類（カテゴリ／DIV／DEPT／CLASS／SUBCLASS）切り替えでエラーなし ${errs.join(' / ')}`);
     await p.close();
   }
   await b.close();

@@ -154,6 +154,9 @@ tbody tr:last-child td{border-bottom:0}
 .legend{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:11px;color:var(--ink-2)}
 .legend i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:4px}
 /* カテゴリ表（スマホはカード） */
+.lvtabs{display:flex;flex-wrap:wrap;gap:6px;padding:2px 0 10px}
+.cc .hd .c{display:block;font-size:11px;color:var(--ink-3);font-weight:500}
+td.l .c{display:block;color:var(--ink-3);font-size:11px}
 .catcards{display:grid;grid-template-columns:1fr;gap:8px}
 .cc{background:var(--panel);border:1px solid var(--rule);border-radius:10px;padding:10px 12px;cursor:pointer;min-width:0}
 .cc .hd{display:flex;justify-content:space-between;gap:8px;font-weight:800;font-size:13.5px}
@@ -242,7 +245,7 @@ dialog::backdrop{background:rgba(15,23,42,.45)}
     <div class="flt">
       <label>店舗<select id="fStore"></select></label>
       <label>期間<select id="fPer"></select></label>
-      <label>カテゴリ<select id="fCat"></select></label>
+      <label>分類<select id="fCat"></select></label>
     </div>
   </div>
 </header>
@@ -296,7 +299,7 @@ dialog::backdrop{background:rgba(15,23,42,.45)}
       <p class="warnbox">各曜日は28日のうち4日分しかありません。1日の特売・天候・納品の乱れで大きく動くため、曜日別の提案は「目安」として2週間ごとに見直してください。単品の曜日セルで薄く表示しているものは、その曜日の発注が3日未満で信頼度が低いものです。</p>
     </div>
     <div class="sec">
-      <div class="sh"><span class="lbl">WEATHER</span><h2>天気・気温と客数・廃棄</h2><p>28日の店舗×日データ。％は全日平均との差。日別データは店舗合計のため、カテゴリ選択は反映されません。天気の日数が少ないため目安です</p></div>
+      <div class="sh"><span class="lbl">WEATHER</span><h2>天気・気温と客数・廃棄</h2><p>28日の店舗×日データ。％は全日平均との差。日別データは店舗合計のため、分類の選択は反映されません。天気の日数が少ないため目安です</p></div>
       <div class="panel" id="wx"></div>
     </div>
     <div class="sec">
@@ -311,10 +314,11 @@ dialog::backdrop{background:rgba(15,23,42,.45)}
   <!-- 詳細 -->
   <section class="page" id="p-detail" hidden>
     <div class="sec">
-      <div class="sh"><span class="lbl">CATEGORY</span><h2 id="catTitle">カテゴリ別</h2><p>販売率＝販売数÷（販売数＋廃棄数）、廃棄率＝廃棄数÷（販売数＋廃棄数）。押すとそのカテゴリの商品一覧へ</p></div>
-      <div class="panel"><div class="sh" style="margin-bottom:8px"><h2 style="font-size:13px">カテゴリ別 廃棄高</h2><p>赤＝廃棄率8%以上。バーを押すと商品一覧へ</p></div><div class="bars" id="catBars"></div></div>
+      <div class="sh"><span class="lbl">CATEGORY</span><h2 id="catTitle">カテゴリ別</h2><p>販売率＝販売数÷（販売数＋廃棄数）、廃棄率＝廃棄数÷（販売数＋廃棄数）。タブで集計の単位（報告カテゴリ／DIV／DEPT／CLASS／SUBCLASS）を切り替え。押すとその分類で絞り込み、商品一覧へ</p></div>
+      <div class="lvtabs" id="lvTabs" role="tablist" aria-label="集計の単位"></div>
+      <div class="panel"><div class="sh" style="margin-bottom:8px"><h2 style="font-size:13px" id="barTitle">カテゴリ別 廃棄高</h2><p id="barSub">赤＝廃棄率8%以上。バーを押すと商品一覧へ</p></div><div class="bars" id="catBars"></div></div>
       <div class="catcards pc-table" id="catCards"></div>
-      <div class="tw"><table><thead><tr><th class="l">カテゴリ</th><th>販売高</th><th>1日販売高</th><th>販売率</th><th>廃棄率</th><th>廃棄高</th><th>粗利率</th><th>販売高 前週比</th><th>廃棄率 前週差</th><th>発注増</th><th>発注減</th><th>曜日調整</th></tr></thead><tbody id="catTable"></tbody></table></div>
+      <div class="tw"><table><thead><tr><th class="l" id="catTh">カテゴリ</th><th>販売高</th><th>1日販売高</th><th>販売率</th><th>廃棄率</th><th>廃棄高</th><th>粗利率</th><th>販売高 前週比</th><th>廃棄率 前週差</th><th>発注増</th><th>発注減</th><th>曜日調整</th></tr></thead><tbody id="catTable"></tbody></table></div>
     </div>
     <div class="sec">
       <div class="sh"><span class="lbl">ALL ITEMS</span><h2>商品検索（全商品）</h2><p>現状維持の単品も含めて検索できます</p></div>
@@ -378,6 +382,8 @@ const META = D.meta;
 const STORES = META.stores, PERIODS = META.periods, DOW = D.items.dows, STAT = D.items.stats;
 const SHORT = {'豊中服部元町一丁目': '元町', '吹田豊津中学校前': '豊津中', '新御堂筋上新田': '上新田', '吹田青山台三丁目': '青山台'};
 const sh = (s) => SHORT[s] || s;
+// 商品の分類表示：報告カテゴリで見ているときは従来どおり、CSVの階層で見ているときは DEPT・CLASS・SUBCLASS
+const clsTxt = (it) => ST.lv === 'cat' && ST.glv === 'cat' ? `${it.cat}・${it.dept}` : `${it.dept}・${it.cls}・${it.scl}`;
 const PI = {}; PERIODS.forEach((p, i) => { PI[p['期間']] = i; });
 const CUR = PI[META.cur], PREV = PI[META.prev];
 const TOTAL_DAYS = PERIODS.reduce((a, p) => a + p['日数'], 0);
@@ -411,8 +417,19 @@ const isDefault = () => Object.keys(DEFAULTS).every((k) => +SET[k] === +DEFAULTS
 
 // ---------- 明細の展開 ----------
 const toObj = (arr) => { const o = {}; STAT.forEach((k, i) => { o[k] = arr[i] || 0; }); return o; };
-const ITEMS = D.items.rows.map((r, id) => ({id, st: r[0], dept: r[1], cls: r[2], cat: r[3], name: r[4], T: toObj(r[5]), med: r[6], P: r[7].map(toObj), W: r[8].map(toObj)}));
+const ITEMS = D.items.rows.map((r, id) => ({id, st: r[0], dept: r[1], cls: r[2], cat: r[3], name: r[4], T: toObj(r[5]), med: r[6], P: r[7].map(toObj), W: r[8].map(toObj), div: r[9] || '（不明）', scl: r[10] || '（不明）'}));
 const CATS = META.categories;
+// 分類の階層：報告カテゴリ（20分類・既存）と、元CSVの DIV名 › DEPT名 › CLASS名 › SUBCLASS名
+const LV = [['cat', 'カテゴリ'], ['div', 'DIV'], ['dept', 'DEPT'], ['cls', 'CLASS'], ['scl', 'SUBCLASS']];
+const LVN = Object.fromEntries(LV);
+const PARENT = {cat: 'dept', div: null, dept: 'div', cls: 'dept', scl: 'cls'};
+// 並び：報告カテゴリは指定順、ほかは28日販売高の大きい順
+function groupsOf(lv, items) {
+  if (lv === 'cat') { const s = new Set(items.map((x) => x.cat)); return CATS.filter((c) => s.has(c)); }
+  const m = new Map(); items.forEach((x) => m.set(x[lv], (m.get(x[lv]) || 0) + x.T['販売高']));
+  return [...m.entries()].sort((a, b) => b[1] - a[1]).map((e) => e[0]);
+}
+function parentTxt(lv, v) { const p = PARENT[lv]; return p ? [...new Set(ITEMS.filter((x) => x[lv] === v).map((x) => x[p]))].join('・') : ''; }
 // 店舗×日の客数・天気（客数は店舗全体の来店客数。AICO以外の買い物客も含む）
 const DAYS = (D.days ? D.days.rows : []).map((r) => { const o = {}; D.days.cols.forEach((c, i) => { o[c] = r[i]; }); return o; });
 const dayIn = (d, pi) => (!ST.store || d['店舗名'] === ST.store) && (pi === 'all' || d['期間'] === PERIODS[pi]['期間']);
@@ -524,11 +541,13 @@ function recommend(it) {
 }
 
 // ---------- 状態 ----------
-const ST = {store: '', per: 'all', cat: '', page: 'overview'};
+const ST = {store: '', per: 'all', lv: 'cat', cat: '', glv: 'cat', page: 'overview'};  // lv/cat＝絞り込みの階層と値、glv＝詳細の集計単位
 const LF = {inc: {q: '', prio: '', sort: 'prio', minW: '', minE: '', lim: 30}, dec: {q: '', prio: '', sort: 'prio', minW: '', minE: '', kind: '', lim: 30},
   dow: {q: '', prio: '', sort: 'prio', minW: '', minE: '', lim: 30}, all: {q: '', prio: '', sort: 'score', minW: '', minE: '', type: '', lim: 40}};
-const inScope = (it) => (!ST.store || it.st === ST.store) && (!ST.cat || it.cat === ST.cat);
-const scopeLabel = () => `${ST.store ? sh(ST.store) : '4店舗合計'}${ST.cat ? '・' + ST.cat : ''}`;
+const inCat = (it) => !ST.cat || it[ST.lv] === ST.cat;
+const inScope = (it) => (!ST.store || it.st === ST.store) && inCat(it);
+const catLabel = () => ST.cat ? (ST.lv === 'cat' ? ST.cat : `${LVN[ST.lv]} ${ST.cat}`) : '';
+const scopeLabel = () => `${ST.store ? sh(ST.store) : '4店舗合計'}${ST.cat ? '・' + catLabel() : ''}`;
 const perLabel = (p) => p === 'all' ? `28日計（${PERIODS[0]['開始'].slice(5).replace('-', '/')}〜${PERIODS[PERIODS.length - 1]['終了'].slice(5).replace('-', '/')}）` : p;
 
 // 期間の合計（範囲内の単品から集計）
@@ -551,13 +570,13 @@ function buildTop() {
   STORES.forEach((s) => { const o = new Option(`${sh(s)}（${s}）`, s); if (!hasData.has(s)) { o.disabled = true; o.text += '・データなし'; } fs.add(o); });
   const fp = $('fPer'); fp.replaceChildren(new Option('28日計', 'all'));
   PERIODS.forEach((p, i) => fp.add(new Option(`${p['期間']}（${p['日数']}日）`, String(i))));
-  const fc = $('fCat'); fc.replaceChildren(new Option('全カテゴリ', ''));
-  CATS.forEach((c) => fc.add(new Option(c, c)));
+  const fc = $('fCat'); fc.replaceChildren(new Option('すべて', ''));
+  LV.forEach(([lv, nm]) => { const g = document.createElement('optgroup'); g.label = nm; groupsOf(lv, ITEMS).forEach((v) => g.append(new Option(lv === 'cat' ? v : `${nm}：${v}`, lv + '\t' + v))); fc.append(g); });
   fs.onchange = () => { ST.store = fs.value; resetLim(); render(); };
   fp.onchange = () => { ST.per = fp.value === 'all' ? 'all' : +fp.value; render(); };
-  fc.onchange = () => { ST.cat = fc.value; resetLim(); render(); };
+  fc.onchange = () => { const i = fc.value.indexOf('\t'); if (i < 0) ST.cat = ''; else { ST.lv = fc.value.slice(0, i); ST.cat = fc.value.slice(i + 1); } resetLim(); render(); };
 }
-function syncTop() { $('fStore').value = ST.store; $('fPer').value = String(ST.per); $('fCat').value = ST.cat; }
+function syncTop() { $('fStore').value = ST.store; $('fPer').value = String(ST.per); $('fCat').value = ST.cat ? ST.lv + '\t' + ST.cat : ''; }
 function resetLim() { LF.inc.lim = 30; LF.dec.lim = 30; LF.dow.lim = 30; LF.all.lim = 40; }
 function go(page, opts) { ST.page = page; if (opts) Object.assign(ST, opts); render(); window.scrollTo({top: 0}); }
 function buildNav(counts) {
@@ -643,8 +662,8 @@ function renderComments(sc) {
     (s >= 0 ? good : bad).push([fact(), `1日平均販売高 ${yen(Pv.saleDay)} → ${yen(C.saleDay)}（${sgnPct(s)}）`]);
     const wr = C.wasteRate != null && Pv.wasteRate != null ? C.wasteRate - Pv.wasteRate : null;
     if (wr != null) (wr <= 0 ? good : bad).push([fact(), `廃棄率 ${pct(Pv.wasteRate)} → ${pct(C.wasteRate)}（${sgnPt(wr)}）`]);
-    // カテゴリの動き（販売数20個以上のカテゴリ）
-    const rows = CATS.filter((c) => !ST.cat || c === ST.cat).map((c) => { const its = sc.filter((x) => x.cat === c); const a = agg(its, ci), b = agg(its, pj); return {c, a, b, d: a.wasteRate != null && b.wasteRate != null ? a.wasteRate - b.wasteRate : null}; })
+    // 分類の動き（詳細タブで選んだ集計単位。販売数20個以上の分類）
+    const gl = ST.glv, rows = groupsOf(gl, sc).map((c) => { const its = sc.filter((x) => x[gl] === c); const a = agg(its, ci), b = agg(its, pj); return {c, a, b, d: a.wasteRate != null && b.wasteRate != null ? a.wasteRate - b.wasteRate : null}; })
       .filter((r) => r.d != null && r.a['販売数'] + r.a['廃棄数'] >= 20);
     rows.filter((r) => r.d <= -0.02).sort((x, y) => x.d - y.d).slice(0, 2).forEach((r) => good.push([fact(), `${r.c}の廃棄率 ${pct(r.b.wasteRate)} → ${pct(r.a.wasteRate)}`]));
     rows.filter((r) => r.d >= 0.02).sort((x, y) => y.d - x.d).slice(0, 2).forEach((r) => bad.push([fact(), `${r.c}の廃棄率 ${pct(r.b.wasteRate)} → ${pct(r.a.wasteRate)}`]));
@@ -671,8 +690,8 @@ function renderComments(sc) {
       const rc = div(rain.perStoreDay - dry.perStoreDay, dry.perStoreDay), rw = div(div(rain.waste, rain.storeDays) - div(dry.waste, dry.storeDays), div(dry.waste, dry.storeDays));
       cause.push([fact(), `雨の日（${rain.dates}日）は雨なしの日と比べ、客数 ${sgnPct(rc).replace(/^[▲▼±] /, '')}・1店1日の廃棄高 ${sgnPct(rw).replace(/^[▲▼±] /, '')}（店舗合計）。`, Math.abs(rc) >= 0.03 ? guess() : null, Math.abs(rc) >= 0.03 ? '天気予報を見て発注を調整する余地がある可能性（日数が少ないため目安）' : null]);
     }
-    const cats = CATS.map((c) => ({c, w: sc.filter((x) => x.cat === c).reduce((a, x) => a + x.T['廃棄高'], 0)})).sort((a, b) => b.w - a.w).filter((x) => x.w > 0);
-    if (cats.length && !ST.cat) cause.push([fact(), `廃棄高の大きいカテゴリ：${cats.slice(0, 3).map((x) => `${x.c} ${yen(x.w)}`).join('、')}。`]);
+    const cats = groupsOf(ST.glv, sc).map((c) => ({c, w: sc.filter((x) => x[ST.glv] === c).reduce((a, x) => a + x.T['廃棄高'], 0)})).sort((a, b) => b.w - a.w).filter((x) => x.w > 0);
+    if (cats.length > 1) cause.push([fact(), `廃棄高の大きい${LVN[ST.glv]}：${cats.slice(0, 3).map((x) => `${x.c} ${yen(x.w)}`).join('、')}。`]);
     const cont = sc.filter((x) => x.type === 'dec' && x.sub === 'cont');
     if (cont.length) cause.push([fact(), `少額でも廃棄が繰り返し出ている単品が${cont.length}品（${cont.slice(0, 2).map((x) => x.name).join('、')}など）。`, guess(), '最低陳列数を確保するための発注が余っている可能性']);
   }
@@ -714,7 +733,7 @@ function renderStores() {
   if (ST.store) return;
   const [ci, pj] = cmpPair(), tb = $('stTable'), cards = $('stCards'); tb.replaceChildren(); cards.replaceChildren();
   for (const st of STORES) {
-    const its = ITEMS.filter((x) => x.st === st && (!ST.cat || x.cat === ST.cat));
+    const its = ITEMS.filter((x) => x.st === st && inCat(x));
     if (!hasData.has(st)) continue;
     const A = agg(its, ST.per), C = agg(its, ci), Pv = pj == null ? null : agg(its, pj), chg = Pv ? div(C.wasteDay - Pv.wasteDay, Pv.wasteDay) : null;
     const nI = its.filter((x) => x.type === 'inc').length, nD = its.filter((x) => x.type === 'dec').length, nW = its.filter((x) => x.type === 'dow').length;
@@ -817,7 +836,7 @@ function renderList(key) {
   for (const it of shown) {
     // カード（スマホ・タブレット）
     const c = h('div', 'ic ' + (it.type === 'keep' ? '' : it.type));
-    const hd = h('div', 'hd'), t = h('h4', null, it.name); t.append(h('span', 'c', `${it.cat}・${ST.store ? '' : sh(it.st) + '・'}${it.dept}`));
+    const hd = h('div', 'hd'), t = h('h4', null, it.name); t.append(h('span', 'c', `${clsTxt(it)}${ST.store ? '' : '・' + sh(it.st)}`));
     const right = h('div'); right.style.cssText = 'display:flex;flex-direction:column;align-items:flex-end;gap:3px';
     right.append(prBadge(it)); if (it.ended) right.append(h('span', 'tg end', '販売終了?')); if (it.sub === 'cont') right.append(h('span', 'tg', '継続廃棄'));
     hd.append(t, right); c.append(hd, actBadge(it));
@@ -832,7 +851,7 @@ function renderList(key) {
     cards.append(c);
     // 表（PC）
     const tr = tb.insertRow();
-    const nm = h('div'); nm.append(it.name, h('span', 'c', `${it.cat}・${it.dept}`));
+    const nm = h('div'); nm.append(it.name, h('span', 'c', clsTxt(it)));
     if (key === 'inc') {
       td(tr, prBadge(it), 'l'); td(tr, nm, 'nm'); td(tr, sh(it.st), 'l'); td(tr, actBadge(it), 'l'); td(tr, it.why, 'why');
       td(tr, n0(it.T['販売数']), 'n'); td(tr, n1(it.avgBuy), 'n'); td(tr, `${it.T['廃棄数']}（${pct(it.wasteRate ?? 0, 0)}）`, 'n'); td(tr, hm(it.med), 'n');
@@ -919,37 +938,44 @@ function renderWeather() {
 // ---------- 詳細（カテゴリ・共通商品・推移・定義） ----------
 function renderDetail() {
   const scStore = ITEMS.filter((x) => !ST.store || x.st === ST.store), pi = ST.per, [ci, pj] = cmpPair();
-  $('catTitle').textContent = `カテゴリ別（${ST.store ? sh(ST.store) : '4店舗合計'}・${pi === 'all' ? '28日計' : PERIODS[pi]['期間']}）`;
-  const rows = CATS.map((c) => {
-    const its = scStore.filter((x) => x.cat === c), A = agg(its, pi), C = agg(its, ci), Pv = pj == null ? null : agg(its, pj);
-    return {c, A, saleChg: Pv ? div(C.saleDay - Pv.saleDay, Pv.saleDay) : null, wrDiff: Pv && C.wasteRate != null && Pv.wasteRate != null ? C.wasteRate - Pv.wasteRate : null,
+  const gl = ST.glv, gn = LVN[gl], drill = ST.cat && ST.lv !== gl;   // 別の階層で絞り込み中なら、その中だけを集計
+  const base = drill ? scStore.filter(inCat) : scStore;
+  $('catTitle').textContent = `${gn}別（${ST.store ? sh(ST.store) : '4店舗合計'}${drill ? '・' + catLabel() : ''}・${pi === 'all' ? '28日計' : PERIODS[pi]['期間']}）`;
+  $('barTitle').textContent = `${gn}別 廃棄高`; $('catTh').textContent = gn;
+  const tabs = $('lvTabs'); tabs.replaceChildren();
+  LV.forEach(([lv, nm]) => { const b = h('button', 'chip', nm); b.type = 'button'; b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(gl === lv)); b.setAttribute('aria-pressed', String(gl === lv)); b.onclick = () => { ST.glv = lv; render(); }; tabs.append(b); });
+  const rows = groupsOf(gl, base).map((c) => {
+    const its = base.filter((x) => x[gl] === c), A = agg(its, pi), C = agg(its, ci), Pv = pj == null ? null : agg(its, pj);
+    return {c, par: parentTxt(gl, c), A, saleChg: Pv ? div(C.saleDay - Pv.saleDay, Pv.saleDay) : null, wrDiff: Pv && C.wasteRate != null && Pv.wasteRate != null ? C.wasteRate - Pv.wasteRate : null,
       nI: its.filter((x) => x.type === 'inc').length, nD: its.filter((x) => x.type === 'dec').length, nW: its.filter((x) => x.type === 'dow').length, has: its.length > 0};
   }).filter((r) => r.has);
-  const toCat = (c) => { ST.cat = c; LF.all.type = ''; go('detail'); setTimeout(() => document.getElementById('ff-all').scrollIntoView({behavior: 'smooth'}), 30); };
+  const toCat = (c) => { ST.lv = gl; ST.cat = c; LF.all.type = ''; go('detail'); setTimeout(() => document.getElementById('ff-all').scrollIntoView({behavior: 'smooth'}), 30); };
   const bars = $('catBars'); bars.replaceChildren();
   const mx = Math.max(...rows.map((r) => r.A['廃棄高']), 1);
-  rows.slice().sort((a, b) => b.A['廃棄高'] - a.A['廃棄高']).forEach((r) => {
+  const BMAX = 20, sorted = rows.slice().sort((a, b) => b.A['廃棄高'] - a.A['廃棄高']);
+  $('barSub').textContent = `赤＝廃棄率8%以上。バーを押すと商品一覧へ${sorted.length > BMAX ? `。廃棄高の上位${BMAX}件（全${sorted.length}件は下の表）` : ''}`;
+  sorted.slice(0, BMAX).forEach((r) => {
     const b = h('div', 'bar'); b.setAttribute('role', 'button'); b.tabIndex = 0; b.onclick = () => toCat(r.c); b.onkeydown = (e) => { if (e.key === 'Enter') toCat(r.c); };
     const tr = h('div', 'tr'), i = h('i', r.A.wasteRate >= 0.08 ? 'hot' : null); i.style.width = (100 * r.A['廃棄高'] / mx).toFixed(1) + '%'; tr.append(i);
     b.append(h('span', 'lb', r.c), tr, h('span', 'vl', `${yen(r.A['廃棄高'])}（${pct(r.A.wasteRate)}）`));
-    if (ST.cat === r.c) b.style.background = 'var(--accent-soft)';
+    if (ST.cat === r.c && ST.lv === gl) b.style.background = 'var(--accent-soft)';
     bars.append(b);
   });
   const tb = $('catTable'), cards = $('catCards'); tb.replaceChildren(); cards.replaceChildren();
   rows.forEach((r) => {
-    const tr = tb.insertRow(); tr.style.cursor = 'pointer'; tr.onclick = () => toCat(r.c); if (ST.cat === r.c) tr.style.background = 'var(--accent-soft)';
-    td(tr, r.c, 'l'); td(tr, yen(r.A['販売高']), 'n'); td(tr, yen(r.A.saleDay), 'n'); td(tr, pct(r.A.sellRate), 'n'); td(tr, pct(r.A.wasteRate), 'n' + (r.A.wasteRate >= 0.08 ? ' neg' : ''));
+    const tr = tb.insertRow(); tr.style.cursor = 'pointer'; tr.onclick = () => toCat(r.c); if (ST.cat === r.c && ST.lv === gl) tr.style.background = 'var(--accent-soft)';
+    const nmc = h('div'); nmc.append(r.c); if (r.par) nmc.append(h('span', 'c', r.par)); td(tr, nmc, 'l'); td(tr, yen(r.A['販売高']), 'n'); td(tr, yen(r.A.saleDay), 'n'); td(tr, pct(r.A.sellRate), 'n'); td(tr, pct(r.A.wasteRate), 'n' + (r.A.wasteRate >= 0.08 ? ' neg' : ''));
     td(tr, yen(r.A['廃棄高']), 'n'); td(tr, pct(r.A.gross), 'n'); td(tr, sgnPct(r.saleChg), 'n ' + dirCls(r.saleChg, false)); td(tr, sgnPt(r.wrDiff), 'n ' + dirCls(r.wrDiff, true));
     td(tr, r.nI || '—', 'n pos'); td(tr, r.nD || '—', 'n neg'); td(tr, r.nW || '—', 'n');
     const c = h('div', 'cc'); c.onclick = tr.onclick;
-    const hd = h('div', 'hd'); hd.append(h('span', null, r.c), h('span', r.A.wasteRate >= 0.08 ? 'neg' : 'muted', `廃棄率 ${pct(r.A.wasteRate)}`));
+    const hd = h('div', 'hd'), cn = h('span', null, r.c); if (r.par) cn.append(h('span', 'c', r.par)); hd.append(cn, h('span', r.A.wasteRate >= 0.08 ? 'neg' : 'muted', `廃棄率 ${pct(r.A.wasteRate)}`));
     const mg = h('div', 'mg'); [['販売高', yen(r.A['販売高'])], ['1日販売高', yen(r.A.saleDay)], ['販売率', pct(r.A.sellRate)], ['廃棄高', yen(r.A['廃棄高'])], ['粗利率', pct(r.A.gross)], ['販売高 前週比', sgnPct(r.saleChg)], ['廃棄率 前週差', sgnPt(r.wrDiff)], ['発注増／減', `${r.nI}／${r.nD}品`], ['曜日調整', r.nW + '品']]
       .forEach(([a, b]) => mg.append(rich(h('div'), [a, ['b', null, b]])));
     c.append(hd, mg); cards.append(c);
   });
   // 共通商品
   const by = new Map();
-  ITEMS.filter((x) => !ST.cat || x.cat === ST.cat).forEach((x) => { if (!by.has(x.name)) by.set(x.name, []); by.get(x.name).push(x); });
+  ITEMS.filter(inCat).forEach((x) => { if (!by.has(x.name)) by.set(x.name, []); by.get(x.name).push(x); });
   const chain = (fn) => [...by.entries()].map(([n, g]) => ({n, g: g.filter(fn)})).filter((x) => x.g.length >= SET.chain_min_stores && (!ST.store || x.g.some((y) => y.st === ST.store)));
   $('chainSub').textContent = `${SET.chain_min_stores}店舗以上で同じ判定になった単品。店舗の偶然ではなく商品の特性の可能性が高い`;
   const fill = (id, list, val, txt) => { const ol = $(id); ol.replaceChildren(); if (!list.length) { ol.append(h('div', 'empty', '該当なし')); return; }
@@ -958,7 +984,7 @@ function renderDetail() {
   fill('chainDec', chain((x) => x.type === 'dec' || x.type === 'dow'), (x) => x.g.reduce((a, y) => a + y.T['廃棄高'], 0), (x) => `${x.g.map((y) => sh(y.st)).join('・')}／廃棄高 ${yen(x.g.reduce((a, y) => a + y.T['廃棄高'], 0))}`);
   // 推移
   const tr = $('trend'); tr.replaceChildren();
-  const series = STORES.filter((s) => hasData.has(s)).map((s) => ({s, v: PERIODS.map((p, i) => agg(ITEMS.filter((x) => x.st === s && (!ST.cat || x.cat === ST.cat)), i).wasteDay)}));
+  const series = STORES.filter((s) => hasData.has(s)).map((s) => ({s, v: PERIODS.map((p, i) => agg(ITEMS.filter((x) => x.st === s && inCat(x)), i).wasteDay)}));
   const mx2 = Math.max(...series.flatMap((x) => x.v.filter((v) => v != null)), 1), colors = ['#cbd5e1', '#0891b2', '#163a63'];
   series.forEach(({s, v}) => {
     const row = h('div', 'gbar'); row.append(h('span', ST.store === s ? 'pos' : null, sh(s)));
@@ -1015,7 +1041,7 @@ function render() {
 }
 
 judgeAll(); buildTop(); setupSettings(); render();
-window.AICO_APP = {ITEMS, agg, judgeAll, get SET() { return SET; }};   // テスト用
+window.AICO_APP = {ITEMS, agg, judgeAll, ST, groupsOf, LV, render, get SET() { return SET; }};   // テスト用
 };
 
 // ---------- パスワード（データは AES-256-GCM で暗号化。正しいパスワードでだけ復号できる） ----------
