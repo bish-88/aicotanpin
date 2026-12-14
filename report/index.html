@@ -37,6 +37,16 @@ button,select,input{font:inherit;color:inherit}
 .lvseg{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:2px;background:rgba(255,255,255,.12);border-radius:9px;padding:2px}
 .lvseg button{background:none;border:0;color:#fff;font-size:11.5px;letter-spacing:-.02em;font-weight:700;padding:6px 0;border-radius:7px;cursor:pointer;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .lvseg button[aria-selected="true"]{background:#fff;color:var(--band)}
+/* 店舗別の推移（折れ線） */
+.tctl{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
+.tlg{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:var(--ink-2);margin-bottom:4px}
+.tlg i{display:inline-block;width:14px;height:3px;border-radius:2px;margin-right:5px;vertical-align:middle}
+.tchart{position:relative;min-width:0}
+.tchart svg{display:block;width:100%;height:auto;overflow:visible;touch-action:pan-y}
+.tchart .tt{position:absolute;pointer-events:none;background:var(--panel);border:1px solid var(--rule-2);border-radius:8px;padding:6px 9px;font-size:11.5px;box-shadow:var(--shadow);white-space:nowrap;z-index:2}
+.tchart .tt b{display:block;margin-bottom:2px}
+.tchart .tt i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:5px}
+.tnote{font-size:11px;color:var(--ink-3);margin-top:6px}
 .tabs{display:none}
 /* 下部ナビ（スマホ） */
 .bnav{position:fixed;left:0;right:0;bottom:0;z-index:30;background:var(--panel);border-top:1px solid var(--rule);display:grid;grid-template-columns:repeat(5,1fr);padding-bottom:env(safe-area-inset-bottom,0px);box-shadow:0 -2px 10px rgba(17,24,39,.06)}
@@ -270,6 +280,17 @@ dialog::backdrop{background:rgba(15,23,42,.45)}
     <div class="sec">
       <div class="sh"><span class="lbl">COMMENT</span><h2>自動分析コメント</h2><p id="cmSub"></p></div>
       <div class="cm" id="cm"></div>
+    </div>
+    <div class="sec" id="trendSec">
+      <div class="sh"><span class="lbl">TREND</span><h2>店舗別の推移</h2><p id="trSub"></p></div>
+      <div class="panel">
+        <div class="tctl" id="trMetric" role="group" aria-label="指標"></div>
+        <div class="tctl" id="trUnit" role="group" aria-label="単位"></div>
+        <div class="tlg" id="trLegend"></div>
+        <div class="tchart" id="trChart"></div>
+        <p class="tnote" id="trNote"></p>
+        <details class="def"><summary>数値の表</summary><div class="tw" style="display:block"><table><thead id="trHead"></thead><tbody id="trBody"></tbody></table></div></details>
+      </div>
     </div>
     <div class="sec" id="storeSec">
       <div class="sh"><span class="lbl">STORES</span><h2>店舗比較</h2><p>押すとその店舗に切り替わります</p></div>
@@ -765,6 +786,121 @@ function renderComments(sc) {
   box.prepend(p);
 }
 
+// ---------- 店舗別の推移（折れ線） ----------
+// 色は店舗に固定（絞り込みで店舗が減っても色は変えない）
+const ST_COLOR = {'豊中服部元町一丁目': '#257de0', '新御堂筋上新田': '#f47230', '吹田青山台三丁目': '#00b894', '吹田豊津中学校前': '#f2a600'};
+const TR_METRICS = [
+  ['wr', '廃棄率', (o) => div(o.qw, o.qs + o.qw), (v) => pct(v)],
+  ['w', '廃棄高', (o) => o.w, (v) => yen(v)],
+  ['s', '販売高', (o) => o.s, (v) => yen(v)],
+  ['g', '荒利益高', (o) => o.g, (v) => yen(v)],
+  ['gr', '荒利益率', (o) => div(o.g, o.s), (v) => pct(v)],
+  ['c', '客数', (o) => o.c, (v) => n0(v) + '人'],
+];
+const TR = {m: 'wr', u: 'ma'};
+function trendData() {
+  const stores = STORES.filter((s) => hasData.has(s));
+  const M = TR_METRICS.find((x) => x[0] === TR.m);
+  if (TR.u === 'day' || TR.u === 'ma') {
+    const all = [...new Set(DAYS.map((d) => d['日付']))].sort();
+    const N = TR.u === 'ma' ? 7 : 1, dates = all.slice(N - 1);   // 7日平均は直近7日の合計から計算（率は合計の比）
+    const xs = dates.map((d) => d.slice(5).replace('-', '/').replace(/^0/, ''));
+    const series = stores.map((st) => ({st, v: dates.map((dt, j) => {
+      const win = all.slice(j, j + N).map((x) => DAYS.find((d) => d['店舗名'] === st && d['日付'] === x)).filter(Boolean);
+      if (win.length < N) return null;   // データのない日がある店舗はゼロにせず空ける
+      const sum = (k) => win.reduce((a, d) => a + (d[k] || 0), 0);
+      return M[2]({s: sum('販売高') / N, w: sum('廃棄高') / N, qs: sum('販売数'), qw: sum('廃棄数'), g: sum('荒利益高') / N, c: sum('客数') / N});
+    })}));
+    return {xs, series, M, dow: N === 1 ? dates.map((dt) => (DAYS.find((x) => x['日付'] === dt) || {})['曜日']) : null};
+  }
+  const xs = PERIODS.map((p) => p['期間']);
+  const series = stores.map((st) => ({st, v: PERIODS.map((p, i) => {
+    const its = ITEMS.filter((x) => x.st === st && inCat(x));
+    if (!its.length) return null;
+    const a = agg(its, i), K = custAgg(i, (d) => d['店舗名'] === st);
+    const per = (v) => v / p['日数'];   // 金額は1日平均（期間の日数が違うため）
+    return M[2]({s: per(a['販売高']), w: per(a['廃棄高']), qs: a['販売数'], qw: a['廃棄数'], g: per(a['荒利益高']), c: div(K.cust, K.dates)});
+  })}));
+  return {xs, series, M};
+}
+function renderTrend() {
+  const chips = (box, list, cur, set) => { box.replaceChildren(); list.forEach(([k, t]) => { const b = h('button', 'chip', t); b.type = 'button'; b.setAttribute('aria-pressed', String(cur === k)); b.onclick = () => { set(k); renderTrend(); }; box.append(b); }); };
+  chips($('trMetric'), TR_METRICS, TR.m, (k) => { TR.m = k; });
+  chips($('trUnit'), [['ma', '7日平均'], ['day', '日別'], ['per', '期間別']], TR.u, (k) => { TR.u = k; });
+  const {xs, series, M, dow} = trendData();
+  const money = ['w', 's', 'g'].includes(TR.m);
+  $('trSub').textContent = `店舗ごとの${M[1]}を${{ma: '7日平均（その日までの7日間）', day: '日別', per: '期間別'}[TR.u]}で表示。線の右端は最新の値。グラフに触れると各店舗の値`;
+  $('trNote').textContent = TR.u !== 'per'
+    ? `日別・7日平均は店舗のAICO単品の合計${ST.cat ? '（上部の分類の選択は反映されません。分類で見るときは「期間別」）' : ''}。金額は1日あたり。${TR.m === 'c' ? '客数は店舗全体（AICO以外も含む）。' : ''}データのない店舗（朝日町など）は表示していません。`
+    : `期間別は上部の分類の選択を反映${money ? '。金額は1日平均' : ''}。${TR.m === 'c' ? '客数は1日平均で、分類の選択は反映されません。' : ''}データのない店舗（朝日町など）は表示していません。`;
+  // 凡例（色だけに頼らない：線の右端にも店舗名）
+  const lg = $('trLegend'); lg.replaceChildren();
+  series.forEach(({st}) => { const sp = h('span', null, sh(st)); const i = h('i'); i.style.background = ST_COLOR[st] || '#64748b'; sp.prepend(i); lg.append(sp); });
+  // 表
+  $('trHead').replaceChildren(rich(h('tr'), [['th', 'l', TR.u === 'day' ? '日付' : '期間'], ...series.map(({st}) => ['th', null, sh(st)])]));
+  const tb = $('trBody'); tb.replaceChildren();
+  xs.forEach((x, i) => { const tr = tb.insertRow(); td(tr, x + (dow && dow[i] ? `（${dow[i]}）` : ''), 'l'); series.forEach(({v}) => td(tr, v[i] == null ? '—' : M[3](v[i]), 'n')); });
+  // 図
+  const box = $('trChart'); box.replaceChildren();
+  const W = Math.max(300, box.clientWidth || 600), narrow = W < 560;
+  const H = narrow ? 230 : 280, L = narrow ? 44 : 56, Rr = narrow ? 92 : 120, T = 10, B = 24;
+  const all = series.flatMap((x) => x.v).filter((v) => v != null);
+  if (!all.length) { box.append(h('div', 'empty', 'データがありません')); return; }
+  let lo = Math.min(...all), hi = Math.max(...all);
+  if (TR.m !== 'wr' && TR.m !== 'gr' && lo > 0) lo = Math.max(0, lo - (hi - lo) * 0.3);
+  if (hi === lo) hi = lo + 1;
+  // 目盛り：きりのいい間隔
+  const raw = (hi - lo) / 4, mag = Math.pow(10, Math.floor(Math.log10(raw))), step = [1, 2, 2.5, 5, 10].map((k) => k * mag).find((k) => k >= raw);
+  lo = Math.floor(lo / step) * step; hi = Math.ceil(hi / step) * step;
+  const X = (i) => L + (xs.length === 1 ? (W - L - Rr) / 2 : i * (W - L - Rr) / (xs.length - 1)), Y = (v) => T + (H - T - B) * (1 - (v - lo) / (hi - lo));
+  const NS = 'http://www.w3.org/2000/svg', el = (t, a, txt) => { const e = document.createElementNS(NS, t); for (const k in a) e.setAttribute(k, a[k]); if (txt != null) e.textContent = txt; return e; };
+  const svg = el('svg', {viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `店舗別の${M[1]}の推移`});
+  const tick = (v) => TR.m === 'wr' || TR.m === 'gr' ? (v * 100).toFixed(step * 100 < 1 ? 1 : 0) + '%' : TR.m === 'c' ? n0(v) : (Math.abs(v) >= 10000 ? (v / 10000).toFixed(v % 10000 ? 1 : 0) + '万' : n0(v));
+  for (let v = lo; v <= hi + step / 2; v += step) {
+    svg.append(el('line', {x1: L, x2: W - Rr, y1: Y(v), y2: Y(v), stroke: '#e5e7eb', 'stroke-width': 1}));
+    svg.append(el('text', {x: L - 6, y: Y(v) + 4, 'text-anchor': 'end', 'font-size': 10.5, fill: '#64748b'}, tick(v)));
+  }
+  const every = Math.ceil(xs.length / (narrow ? 5 : 10));
+  const lastT = Math.floor((xs.length - 1) / every) * every;
+  xs.forEach((x, i) => { const last = i === xs.length - 1; if ((i % every === 0 && !(i === lastT && !last && xs.length - 1 - i < every * 0.7)) || last) svg.append(el('text', {x: X(i), y: H - 6, 'text-anchor': 'middle', 'font-size': 10.5, fill: '#64748b'}, x)); });
+  const ends = [];
+  series.forEach(({st, v}) => {
+    const c = ST_COLOR[st] || '#64748b', dim = ST.store && ST.store !== st;
+    const g = el('g', {opacity: dim ? 0.3 : 1});
+    let d = '', pen = false;
+    v.forEach((y, i) => { if (y == null) { pen = false; return; } d += `${pen ? 'L' : 'M'}${X(i).toFixed(1)},${Y(y).toFixed(1)}`; pen = true; });
+    g.append(el('path', {d, fill: 'none', stroke: c, 'stroke-width': ST.store === st ? 3 : 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round'}));
+    if (xs.length <= 14) v.forEach((y, i) => { if (y != null) g.append(el('circle', {cx: X(i), cy: Y(y), r: 3, fill: c, stroke: '#fff', 'stroke-width': 1.5})); });
+    let li = v.length - 1; while (li >= 0 && v[li] == null) li--;
+    if (li >= 0) { g.append(el('circle', {cx: X(li), cy: Y(v[li]), r: 4, fill: c, stroke: '#fff', 'stroke-width': 2})); ends.push({st, y: Y(v[li]), x: X(li), val: v[li], dim}); }
+    svg.append(g);
+  });
+  // 右端ラベル：重ならないよう上下にずらす
+  ends.sort((a, b) => a.y - b.y);
+  const gap = 13; for (let i = 1; i < ends.length; i++) if (ends[i].y - ends[i - 1].y < gap) ends[i].y = ends[i - 1].y + gap;
+  const over = ends.length ? ends[ends.length - 1].y - (H - B) : 0; if (over > 0) ends.forEach((e) => { e.y -= over; });
+  ends.forEach((e) => { const t = el('text', {x: W - Rr + 8, y: e.y + 4, 'font-size': narrow ? 11 : 12, fill: '#111827', 'font-weight': ST.store === e.st ? 800 : 600, opacity: e.dim ? 0.45 : 1}, `${sh(e.st)} ${M[3](e.val)}`); svg.append(t); });
+  // ホバー：縦線＋ツールチップ
+  const cross = el('line', {y1: T, y2: H - B, stroke: '#94a3b8', 'stroke-width': 1, 'stroke-dasharray': '3 3', visibility: 'hidden'});
+  svg.append(cross);
+  const hit = el('rect', {x: L - 10, y: 0, width: W - L - Rr + 20, height: H, fill: 'transparent'}); svg.append(hit);
+  box.append(svg);
+  const tt = h('div', 'tt'); tt.hidden = true; box.append(tt);
+  const show = (ev) => {
+    const r = svg.getBoundingClientRect(), sx = (ev.clientX - r.left) * W / r.width;
+    const i = Math.max(0, Math.min(xs.length - 1, Math.round(xs.length === 1 ? 0 : (sx - L) / ((W - L - Rr) / (xs.length - 1)))));
+    cross.setAttribute('x1', X(i)); cross.setAttribute('x2', X(i)); cross.setAttribute('visibility', 'visible');
+    tt.replaceChildren(h('b', null, xs[i] + (dow && dow[i] ? `（${dow[i]}）` : '')));
+    series.map(({st, v}) => ({st, y: v[i]})).sort((a, b) => (b.y ?? -Infinity) - (a.y ?? -Infinity)).forEach(({st, y}) => { const row = h('div'); const dot = h('i'); dot.style.background = ST_COLOR[st] || '#64748b'; row.append(dot, `${sh(st)}　${y == null ? 'データなし' : M[3](y)}`); tt.append(row); });
+    tt.hidden = false;
+    const px = X(i) * r.width / W, bw = box.clientWidth, tw = tt.offsetWidth;
+    tt.style.left = Math.max(0, Math.min(bw - tw, px + 12 + tw > bw ? px - tw - 12 : px + 12)) + 'px'; tt.style.top = '4px';
+  };
+  hit.addEventListener('pointermove', show); hit.addEventListener('pointerdown', show);
+  hit.addEventListener('pointerleave', () => { tt.hidden = true; cross.setAttribute('visibility', 'hidden'); });
+}
+let trResize; window.addEventListener('resize', () => { clearTimeout(trResize); trResize = setTimeout(() => { if (ST.page === 'overview') renderTrend(); }, 150); });
+
 // ---------- 店舗比較 ----------
 function renderStores() {
   $('storeSec').hidden = !!ST.store;
@@ -1075,7 +1211,7 @@ function render() {
   const sc = ITEMS.filter(inScope);
   buildNav({inc: sc.filter((x) => x.type === 'inc').length, dec: sc.filter((x) => x.type === 'dec').length, dow: sc.filter((x) => x.type === 'dow' || x.dowHint).length});
   $('openSet').textContent = isDefault() ? '⚙ 判定基準' : '⚙ 判定基準（変更中）';
-  if (ST.page === 'overview') renderOverview(sc);
+  if (ST.page === 'overview') { renderOverview(sc); renderTrend(); }
   if (ST.page === 'inc') { filterBar('inc'); renderList('inc'); }
   if (ST.page === 'dec') { filterBar('dec'); renderList('dec'); }
   if (ST.page === 'dow') { renderDow(sc); filterBar('dow'); renderList('dow'); }

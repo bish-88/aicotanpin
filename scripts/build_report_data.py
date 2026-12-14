@@ -164,13 +164,13 @@ def build_days(d):
     """店舗×日の客数・天気と、AICO単品の販売・廃棄の合計。客数は店舗全体の客数（AICO以外も含む）。"""
     g = d.groupby(['店舗名', 'date'])
     day = g[DAY_COLS].first().join(g['天気コード'].first()).join(g['期間'].first()).join(g['曜日'].first())
-    day = day.join(g[['販売高', '廃棄高', '販売数', '廃棄数']].sum()).reset_index()
-    cols = ['店舗名', '日付', '期間', '曜日', '客数', '降水量', '最高気温', '最低気温', '湿度', '天気コード', '販売高', '廃棄高', '販売数', '廃棄数']
+    day = day.join(g[['販売高', '廃棄高', '販売数', '廃棄数', '荒利益高']].sum()).reset_index()
+    cols = ['店舗名', '日付', '期間', '曜日', '客数', '降水量', '最高気温', '最低気温', '湿度', '天気コード', '販売高', '廃棄高', '販売数', '廃棄数', '荒利益高']
     rows = []
     for r in day.itertuples():
         rows.append([r.店舗名, r.date.strftime('%Y-%m-%d'), r.期間, r.曜日] +
                     [None if pd.isna(v) else (int(v) if float(v).is_integer() else float(v)) for v in (r.客数, r.降水量, r.最高気温, r.最低気温, r.湿度)] +
-                    [r.天気コード, int(r.販売高), int(r.廃棄高), int(r.販売数), int(r.廃棄数)])
+                    [r.天気コード, int(r.販売高), int(r.廃棄高), int(r.販売数), int(r.廃棄数), int(r.荒利益高)])
     return {'cols': cols, 'rows': rows}
 
 

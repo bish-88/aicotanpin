@@ -64,6 +64,10 @@ const ok = (cond, msg) => { console.log((cond ? 'OK   ' : 'FAIL ') + msg); if (!
     h.lv.forEach((x) => ok(Math.abs(x.sum - h.tot) < 1, `${x.l}：${x.n}分類の廃棄高合計が全体 ${Math.round(h.tot)} と一致`));
     ok(h.nested, 'CLASS は1つの DEPT・DIV にだけ属する（階層が入れ子）');
     ok(/DEPT 米飯/.test(h.k) && h.shown === h.exp, `DEPT 米飯で絞ると KPI（1日廃棄高 ${h.shown}）が米飯だけの集計 ${h.exp} になる`);
+    // 推移の日別データ（店舗×日）の廃棄高・荒利益高の合計が期間合計と一致
+    const dd = J('days'), cols = JSON.parse(fs.readFileSync(path.join(ROOT, 'report', 'data', 'days.json'), 'utf8')).cols;
+    const sumBy = (k) => dd.reduce((a, r) => a + r[cols.indexOf(k)], 0);
+    ok(Math.abs(sumBy('廃棄高') - pt.reduce((a, x) => a + x['廃棄高'], 0)) < 1 && Math.abs(sumBy('荒利益高') - pt.reduce((a, x) => a + x['荒利益高'], 0)) < 1, `日別データの廃棄高 ${sumBy('廃棄高')}・荒利益高 ${sumBy('荒利益高')} が期間合計と一致`);
     ok(errs.length === 0, 'コンソールエラーなし ' + errs.join(' / '));
     await p.close();
   }
@@ -108,6 +112,13 @@ const ok = (cond, msg) => { console.log((cond ? 'OK   ' : 'FAIL ') + msg); if (!
       await p.selectOption('#fStore', s); await p.selectOption('#fPer', '1'); { const t = s.length % 5, v = ['cat\tおにぎり', 'div\tデリカ', 'dept\t米飯', 'cls\tおにぎり', 'scl\tサンドイッチ'][t]; await p.click(`#lvTop button:nth-child(${t + 1})`); await p.selectOption('#fCat', v); }
       for (let i = 0; i < 5; i++) { await p.click(w >= 1024 ? `#tabs button:nth-child(${i + 1})` : `#bnav button:nth-child(${i + 1})`); }
       await p.selectOption('#fPer', 'all'); await p.selectOption('#fCat', '');
+    }
+    // 店舗別の推移（折れ線）：指標・単位を全部切り替えてもはみ出さず、データのある4店舗だけを描く
+    await p.click(w >= 1024 ? '#tabs button:nth-child(1)' : '#bnav button:nth-child(1)');
+    for (let m = 1; m <= 6; m++) for (let u = 1; u <= 3; u++) {
+      await p.click(`#trMetric button:nth-child(${m})`); await p.click(`#trUnit button:nth-child(${u})`);
+      const q = await p.evaluate(() => ({paths: document.querySelectorAll('#trChart path').length, lab: [...document.querySelectorAll('#trChart svg > text')].map((t) => t.textContent).join(' '), sw: document.documentElement.scrollWidth, vw: document.documentElement.clientWidth, m: document.querySelector('#trMetric [aria-pressed=true]').textContent, u: document.querySelector('#trUnit [aria-pressed=true]').textContent}));
+      if (m === 1 || u === 1) ok(q.paths === 4 && !/朝日町/.test(q.lab) && q.sw <= q.vw, `${w}px 推移 ${q.m}・${q.u}：4店舗の線・朝日町なし・横スクロールなし`);
     }
     ok(errs.length === 0, `${w}px 店舗・期間・分類（カテゴリ／DIV／DEPT／CLASS／SUBCLASS）切り替えでエラーなし ${errs.join(' / ')}`);
     await p.close();
