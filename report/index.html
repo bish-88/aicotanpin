@@ -33,6 +33,10 @@ button,select,input{font:inherit;color:inherit}
 .flt{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
 .flt label{display:flex;flex-direction:column;font-size:10px;color:var(--band-2);font-weight:700;letter-spacing:.06em;min-width:0}
 .flt select{width:100%;min-width:0;background:#fff;color:var(--ink);border:0;border-radius:8px;padding:7px 8px;font-size:13.5px;font-weight:600}
+/* 分類の階層タブ（上部・すぐ押せるセグメント） */
+.lvseg{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:2px;background:rgba(255,255,255,.12);border-radius:9px;padding:2px}
+.lvseg button{background:none;border:0;color:#fff;font-size:11.5px;letter-spacing:-.02em;font-weight:700;padding:6px 0;border-radius:7px;cursor:pointer;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lvseg button[aria-selected="true"]{background:#fff;color:var(--band)}
 .tabs{display:none}
 /* 下部ナビ（スマホ） */
 .bnav{position:fixed;left:0;right:0;bottom:0;z-index:30;background:var(--panel);border-top:1px solid var(--rule);display:grid;grid-template-columns:repeat(5,1fr);padding-bottom:env(safe-area-inset-bottom,0px);box-shadow:0 -2px 10px rgba(17,24,39,.06)}
@@ -245,8 +249,9 @@ dialog::backdrop{background:rgba(15,23,42,.45)}
     <div class="flt">
       <label>店舗<select id="fStore"></select></label>
       <label>期間<select id="fPer"></select></label>
-      <label>分類<select id="fCat"></select></label>
+      <label><span id="fCatLb">カテゴリ</span><select id="fCat"></select></label>
     </div>
+    <div class="lvseg" id="lvTop" role="tablist" aria-label="分類の階層"></div>
   </div>
 </header>
 <nav class="tabs" aria-label="メニュー" data-locked hidden><div class="tabs-in" id="tabs"></div></nav>
@@ -269,7 +274,7 @@ dialog::backdrop{background:rgba(15,23,42,.45)}
     <div class="sec" id="storeSec">
       <div class="sh"><span class="lbl">STORES</span><h2>店舗比較</h2><p>押すとその店舗に切り替わります</p></div>
       <div class="catcards pc-table" id="stCards"></div>
-      <div class="tw"><table><thead><tr><th class="l">店舗</th><th>1日販売高</th><th>1日廃棄高</th><th>廃棄率</th><th>廃棄高 前週比</th><th>発注増</th><th>発注減</th><th>曜日調整</th><th>機会損失（推定）</th></tr></thead><tbody id="stTable"></tbody></table></div>
+      <div class="tw"><table><thead><tr><th class="l">店舗</th><th>1日販売高</th><th>1日荒利益高</th><th>荒利益率</th><th>1日廃棄高</th><th>廃棄率</th><th>廃棄高 前週比</th><th>発注増</th><th>発注減</th><th>曜日調整</th><th>機会損失（推定）</th></tr></thead><tbody id="stTable"></tbody></table></div>
     </div>
   </section>
 
@@ -278,7 +283,7 @@ dialog::backdrop{background:rgba(15,23,42,.45)}
     <div class="sh"><span class="lbl">ORDER UP</span><h2>発注増（チャンス商品）</h2><p>早い時間の品切れが多く、廃棄リスクが低い単品。曜日に偏りがあれば曜日別の+1を優先して提案します。</p></div>
     <div id="ff-inc"></div>
     <div class="cards pc-table" id="c-inc"></div>
-    <div class="tw"><table><thead><tr><th class="l">優先</th><th class="l">商品</th><th class="l">店舗</th><th class="l">推奨アクション</th><th class="l">理由</th><th>販売数</th><th>1日平均仕入</th><th>廃棄（率）</th><th>品切時刻 中央</th><th>17時前品切率</th><th>昼前品切</th><th>前週→直近</th><th>機会損失（推定）</th><th class="l">曜日別（品切れ頻度）</th></tr></thead><tbody id="t-inc"></tbody></table></div>
+    <div class="tw"><table><thead><tr><th class="l">優先</th><th class="l">商品</th><th class="l">店舗</th><th class="l">推奨アクション</th><th class="l">理由</th><th>販売数</th><th>1日平均仕入</th><th>廃棄（率）</th><th>品切時刻 中央</th><th>17時前品切率</th><th>昼前品切</th><th>前週→直近</th><th>機会損失（推定）</th><th>機会損失 荒利益換算</th><th>荒利益率</th><th class="l">曜日別（品切れ頻度）</th></tr></thead><tbody id="t-inc"></tbody></table></div>
     <button class="more" id="m-inc" type="button" hidden>もっと見る</button>
   </section>
 
@@ -287,7 +292,7 @@ dialog::backdrop{background:rgba(15,23,42,.45)}
     <div class="sh"><span class="lbl">ORDER DOWN</span><h2>発注減（廃棄が出ている商品）</h2><p>直近（12/7-13）も廃棄が続く単品を優先。少額でも廃棄が繰り返し出る単品（継続廃棄）も抽出。販売終了・期間限定の可能性がある単品は区別して表示。</p></div>
     <div id="ff-dec"></div>
     <div class="cards pc-table" id="c-dec"></div>
-    <div class="tw"><table><thead><tr><th class="l">優先</th><th class="l">商品</th><th class="l">店舗</th><th class="l">推奨アクション</th><th class="l">理由</th><th>廃棄数</th><th>廃棄高</th><th>廃棄率</th><th>廃棄発生日</th><th>1日平均仕入</th><th>前週→直近 廃棄</th><th>削減目安</th><th class="l">曜日別（廃棄数）</th></tr></thead><tbody id="t-dec"></tbody></table></div>
+    <div class="tw"><table><thead><tr><th class="l">優先</th><th class="l">商品</th><th class="l">店舗</th><th class="l">推奨アクション</th><th class="l">理由</th><th>廃棄数</th><th>廃棄高</th><th>廃棄率</th><th>廃棄発生日</th><th>1日平均仕入</th><th>前週→直近 廃棄</th><th>荒利益高</th><th>廃棄で失った荒利益（推定）</th><th>削減目安</th><th>荒利益 改善目安</th><th class="l">曜日別（廃棄数）</th></tr></thead><tbody id="t-dec"></tbody></table></div>
     <button class="more" id="m-dec" type="button" hidden>もっと見る</button>
   </section>
 
@@ -306,7 +311,7 @@ dialog::backdrop{background:rgba(15,23,42,.45)}
       <div class="sh"><span class="lbl">REBALANCE</span><h2>曜日で調整する商品</h2><p>廃棄も品切れも出ている単品（総量は維持して曜日で振り替え）と、曜日別の+1／−1を提案した単品</p></div>
       <div id="ff-dow"></div>
       <div class="cards pc-table" id="c-dow"></div>
-      <div class="tw"><table><thead><tr><th class="l">優先</th><th class="l">商品</th><th class="l">店舗</th><th class="l">推奨アクション</th><th class="l">理由</th><th>廃棄数</th><th>17時前品切</th><th>発注日</th><th class="l">曜日別（＋1／−1／要確認）</th></tr></thead><tbody id="t-dow"></tbody></table></div>
+      <div class="tw"><table><thead><tr><th class="l">優先</th><th class="l">商品</th><th class="l">店舗</th><th class="l">推奨アクション</th><th class="l">理由</th><th>廃棄数</th><th>17時前品切</th><th>発注日</th><th>荒利益高</th><th>荒利益率</th><th class="l">曜日別（＋1／−1／要確認）</th></tr></thead><tbody id="t-dow"></tbody></table></div>
       <button class="more" id="m-dow" type="button" hidden>もっと見る</button>
     </div>
   </section>
@@ -318,13 +323,13 @@ dialog::backdrop{background:rgba(15,23,42,.45)}
       <div class="lvtabs" id="lvTabs" role="tablist" aria-label="集計の単位"></div>
       <div class="panel"><div class="sh" style="margin-bottom:8px"><h2 style="font-size:13px" id="barTitle">カテゴリ別 廃棄高</h2><p id="barSub">赤＝廃棄率8%以上。バーを押すと商品一覧へ</p></div><div class="bars" id="catBars"></div></div>
       <div class="catcards pc-table" id="catCards"></div>
-      <div class="tw"><table><thead><tr><th class="l" id="catTh">カテゴリ</th><th>販売高</th><th>1日販売高</th><th>販売率</th><th>廃棄率</th><th>廃棄高</th><th>粗利率</th><th>販売高 前週比</th><th>廃棄率 前週差</th><th>発注増</th><th>発注減</th><th>曜日調整</th></tr></thead><tbody id="catTable"></tbody></table></div>
+      <div class="tw"><table><thead><tr><th class="l" id="catTh">カテゴリ</th><th>販売高</th><th>1日販売高</th><th>荒利益高</th><th>1日荒利益高</th><th>荒利益率</th><th>販売率</th><th>廃棄率</th><th>廃棄高</th><th>廃棄で失った荒利益（推定）</th><th>販売高 前週比</th><th>荒利益 前週比</th><th>廃棄率 前週差</th><th>発注増</th><th>発注減</th><th>曜日調整</th></tr></thead><tbody id="catTable"></tbody></table></div>
     </div>
     <div class="sec">
       <div class="sh"><span class="lbl">ALL ITEMS</span><h2>商品検索（全商品）</h2><p>現状維持の単品も含めて検索できます</p></div>
       <div id="ff-all"></div>
       <div class="cards pc-table" id="c-all"></div>
-      <div class="tw"><table><thead><tr><th class="l">判定</th><th class="l">商品</th><th class="l">店舗</th><th>販売数</th><th>廃棄数</th><th>廃棄率</th><th>17時前品切率</th><th>発注日</th><th class="l">推奨アクション</th></tr></thead><tbody id="t-all"></tbody></table></div>
+      <div class="tw"><table><thead><tr><th class="l">判定</th><th class="l">商品</th><th class="l">店舗</th><th>販売数</th><th>廃棄数</th><th>廃棄率</th><th>17時前品切率</th><th>発注日</th><th>荒利益高</th><th>荒利益率</th><th class="l">推奨アクション</th></tr></thead><tbody id="t-all"></tbody></table></div>
       <button class="more" id="m-all" type="button" hidden>もっと見る</button>
     </div>
     <div class="sec">
@@ -444,6 +449,7 @@ const hasData = new Set(ITEMS.map((x) => x.st));
 
 // ---------- 単品の判定 ----------
 function judgeAll() {
+  const COST0 = agg(ITEMS, 'all').costRate;   // 単品で原価率が出せない・外れ値のときに使う全体の推定原価率
   const S = SET, ce = S.chance_early_rate / 100, cw = S.chance_max_waste / 100, wr = S.waste_rate / 100, wer = S.waste_early_rate / 100;
   for (const it of ITEMS) {
     const t = it.T;
@@ -455,6 +461,11 @@ function judgeAll() {
     it.price = div(t['販売高'], t['販売数']);
     it.wPrice = div(t['廃棄高'], t['廃棄数']) ?? it.price;
     it.opp = it.price == null ? 0 : t['早期品切'] * it.price;      // 機会損失（推定・上限）
+    it.gross = t['荒利益高']; it.grossRate = div(t['荒利益高'], t['販売高']);
+    const cr = div(t['販売高'] - t['荒利益高'], t['販売高'] + t['廃棄高']);
+    it.costRate = cr == null || cr < 0.3 || cr > 1.2 ? COST0 : cr;   // 推定原価率（値引き販売があると高めに出る）
+    it.wasteCost = t['廃棄高'] * it.costRate;                      // 廃棄で失った荒利益（推定）
+    it.oppGross = it.opp * Math.max(0, 1 - it.costRate);             // 機会損失の荒利益換算（推定・上限）
     it.avgBuy = div(t['仕入数'], t['発注日']);
     it.avgWaste = div(t['廃棄数'], t['発注日']) ?? 0;
     const pc = it.P[CUR], pp = it.P[PREV];
@@ -482,6 +493,7 @@ function judgeAll() {
     }
     it.type = type; it.sub = sub;
     recommend(it);
+    it.cutGross = (it.cutYen || 0) * it.costRate;                   // 推奨どおり減らしたときの荒利益の改善目安
   }
   // 共通商品
   const byName = new Map();
@@ -557,7 +569,12 @@ function agg(items, pi) {
   o.days = pi === 'all' ? TOTAL_DAYS : PERIODS[pi]['日数'];
   o.saleDay = div(o['販売高'], o.days); o.wasteDay = div(o['廃棄高'], o.days);
   o.wasteRate = div(o['廃棄数'], o['販売数'] + o['廃棄数']); o.sellRate = div(o['販売数'], o['販売数'] + o['廃棄数']);
-  o.gross = div(o['荒利益高'], o['販売高']);
+  o.gross = div(o['荒利益高'], o['販売高']);                       // 荒利益率（販売高比）
+  o.grossDay = div(o['荒利益高'], o.days);
+  // 元CSVの荒利益高＝販売高−（販売分＋廃棄分）の原価。ここから原価率を逆算し、廃棄分の原価＝廃棄で失った荒利益を推定する
+  o.costRate = div(o['販売高'] - o['荒利益高'], o['販売高'] + o['廃棄高']);
+  o.wasteCost = o.costRate == null ? null : o['廃棄高'] * o.costRate;
+  o.grossNoWaste = o.wasteCost == null ? null : o['荒利益高'] + o.wasteCost;
   return o;
 }
 // 比較：選んだ期間とその前の期間（28日計は直近週 vs 前週）
@@ -570,13 +587,26 @@ function buildTop() {
   STORES.forEach((s) => { const o = new Option(`${sh(s)}（${s}）`, s); if (!hasData.has(s)) { o.disabled = true; o.text += '・データなし'; } fs.add(o); });
   const fp = $('fPer'); fp.replaceChildren(new Option('28日計', 'all'));
   PERIODS.forEach((p, i) => fp.add(new Option(`${p['期間']}（${p['日数']}日）`, String(i))));
-  const fc = $('fCat'); fc.replaceChildren(new Option('すべて', ''));
-  LV.forEach(([lv, nm]) => { const g = document.createElement('optgroup'); g.label = nm; groupsOf(lv, ITEMS).forEach((v) => g.append(new Option(lv === 'cat' ? v : `${nm}：${v}`, lv + '\t' + v))); fc.append(g); });
+  const fc = $('fCat');
+  const seg = $('lvTop'); seg.replaceChildren();
+  LV.forEach(([lv, nm]) => { const b = h('button', null, nm); b.type = 'button'; b.setAttribute('role', 'tab'); b.dataset.lv = lv;
+    b.onclick = () => { ST.lv = lv; ST.glv = lv; ST.cat = ''; resetLim(); render(); }; seg.append(b); });
   fs.onchange = () => { ST.store = fs.value; resetLim(); render(); };
   fp.onchange = () => { ST.per = fp.value === 'all' ? 'all' : +fp.value; render(); };
   fc.onchange = () => { const i = fc.value.indexOf('\t'); if (i < 0) ST.cat = ''; else { ST.lv = fc.value.slice(0, i); ST.cat = fc.value.slice(i + 1); } resetLim(); render(); };
 }
-function syncTop() { $('fStore').value = ST.store; $('fPer').value = String(ST.per); $('fCat').value = ST.cat ? ST.lv + '\t' + ST.cat : ''; }
+// 分類のプルダウンは、上のタブで選んだ階層の値だけを出す
+function syncTop() {
+  $('fStore').value = ST.store; $('fPer').value = String(ST.per);
+  const fc = $('fCat'), nm = LVN[ST.lv];
+  if (fc.dataset.lv !== ST.lv) {
+    fc.replaceChildren(new Option(`すべての${nm}`, ''));
+    groupsOf(ST.lv, ITEMS).forEach((v) => fc.add(new Option(v, ST.lv + '\t' + v)));
+    fc.dataset.lv = ST.lv; $('fCatLb').textContent = nm;
+  }
+  fc.value = ST.cat ? ST.lv + '\t' + ST.cat : '';
+  document.querySelectorAll('#lvTop button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.lv === ST.lv)));
+}
 function resetLim() { LF.inc.lim = 30; LF.dec.lim = 30; LF.dow.lim = 30; LF.all.lim = 40; }
 function go(page, opts) { ST.page = page; if (opts) Object.assign(ST, opts); render(); window.scrollTo({top: 0}); }
 function buildNav(counts) {
@@ -604,6 +634,8 @@ function renderOverview(sc) {
   const saleChg = Pv ? div(C.saleDay - Pv.saleDay, Pv.saleDay) : null;
   const inc = sc.filter((x) => x.type === 'inc'), dec = sc.filter((x) => x.type === 'dec'), dw = sc.filter((x) => x.type === 'dow');
   const opp = inc.reduce((a, x) => a + x.opp, 0), cut = dec.concat(dw).reduce((a, x) => a + (x.cutYen || 0), 0);
+  const oppG = inc.reduce((a, x) => a + x.oppGross, 0), cutG = dec.concat(dw).reduce((a, x) => a + (x.cutGross || 0), 0);
+  const gChg = Pv ? div(C.grossDay - Pv.grossDay, Math.abs(Pv.grossDay)) : null, grDiff = Pv && C.gross != null && Pv.gross != null ? C.gross - Pv.gross : null;
   $('kTitle').textContent = `${scopeLabel()}・${perLabel(pi === 'all' ? 'all' : PERIODS[pi]['期間'])}`;
   $('kSub').textContent = `金額はすべて1日平均（期間の日数が違うため）。前週比＝${PERIODS[ci]['期間']} と ${pj == null ? '—' : PERIODS[pj]['期間']} の比較。発注増減の候補は28日分で判定${isDefault() ? '' : '（判定基準を変更中）'}。`;
   const cmpTxt = pj == null ? '比較できる前の期間なし' : `${PERIODS[pj]['期間']}：${yen(Pv.wasteDay)}/日`;
@@ -612,10 +644,13 @@ function renderOverview(sc) {
     kpi('dec', '1日平均 廃棄高', yen(A.wasteDay), '', [`販売比 ${pct(div(A['廃棄高'], A['販売高']), 2)}`]),
     kpi('dec', '廃棄率（数量）', pct(A.wasteRate), '', ['廃棄数÷（販売数＋廃棄数）']),
     (() => { const c = kpi(chg > 0 ? 'dec' : 'inc', '廃棄高 前週比（1日平均）', sgnPct(chg), '', [cmpTxt]); c.querySelector('.v').classList.add(chg > 0 ? 'up' : 'dn'); return c; })(),
+    kpi('', '1日平均 荒利益高', yen(A.grossDay), '', [h('span', dirCls(gChg, false), sgnPct(gChg)), ' 前週比']),
+    kpi('', '荒利益率', pct(A.gross), '', [h('span', dirCls(grDiff, false), sgnPt(grDiff)), ' 前週差。荒利益高÷販売高']),
+    kpi('dec', '廃棄で失った荒利益（推定・1日）', yen(div(A.wasteCost, A.days)), '', [`廃棄がなければ荒利益率 ${pct(div(A.grossNoWaste, A['販売高']))}`]),
     kpi('inc', '発注増 候補', String(inc.length), '品', [`うち優先度「高」${inc.filter((x) => x.prio === 3).length}品`]),
     kpi('dec', '発注減 候補', String(dec.length), '品', [`直近も廃棄 ${dec.filter((x) => x.curWaste > 0).length}品／曜日調整 ${dw.length}品`]),
-    kpi('inc', '推定 売上機会損失（28日・上限）', yen(opp), '', [`1日あたり ${yen(opp / TOTAL_DAYS)}。確定売上ではありません`]),
-    kpi('dec', '廃棄削減可能額の目安（28日）', yen(cut), '', [`1日あたり ${yen(cut / TOTAL_DAYS)}。推奨どおり減らした場合の上限`]),
+    kpi('inc', '推定 売上機会損失（28日・上限）', yen(opp), '', [`荒利益換算 ${yen(oppG)}。確定売上ではありません`]),
+    kpi('dec', '廃棄削減可能額の目安（28日）', yen(cut), '', [`荒利益の改善 ${yen(cutG)}。推奨どおり減らした場合の上限`]),
     (() => { const K = custAgg(pi), Kc = custAgg(ci), Kp = pj == null ? null : custAgg(pj); const g = Kp ? div(Kc.perDay - Kp.perDay, Kp.perDay) : null;
       return kpi('', '1日平均 客数（店舗全体）', n0(K.perDay), '人', [h('span', dirCls(g, false), sgnPct(g)), ' 前週比。AICO以外の客も含む']); })(),
     (() => { const K = custAgg(pi); return kpi('', '客1人あたり AICO販売高', yen(div(A['販売高'], K.cust)), '', [`客1,000人あたり廃棄高 ${yen(div(A['廃棄高'], K.cust / 1000))}`]); })());
@@ -660,6 +695,8 @@ function renderComments(sc) {
     (d <= 0 ? good : bad).push([fact(), `1日平均廃棄高 ${yen(Pv.wasteDay)} → ${yen(C.wasteDay)}（${sgnPct(d)}）`]);
     const s = div(C.saleDay - Pv.saleDay, Pv.saleDay);
     (s >= 0 ? good : bad).push([fact(), `1日平均販売高 ${yen(Pv.saleDay)} → ${yen(C.saleDay)}（${sgnPct(s)}）`]);
+    const g = div(C.grossDay - Pv.grossDay, Math.abs(Pv.grossDay));
+    if (g != null) (g >= 0 ? good : bad).push([fact(), `1日平均荒利益高 ${yen(Pv.grossDay)} → ${yen(C.grossDay)}（${sgnPct(g)}）、荒利益率 ${pct(Pv.gross)} → ${pct(C.gross)}`]);
     const wr = C.wasteRate != null && Pv.wasteRate != null ? C.wasteRate - Pv.wasteRate : null;
     if (wr != null) (wr <= 0 ? good : bad).push([fact(), `廃棄率 ${pct(Pv.wasteRate)} → ${pct(C.wasteRate)}（${sgnPt(wr)}）`]);
     // 分類の動き（詳細タブで選んだ集計単位。販売数20個以上の分類）
@@ -675,6 +712,7 @@ function renderComments(sc) {
   const cause = [];
   const tot = agg(sc, 'all'), endedW = sc.filter((x) => x.ended).reduce((a, x) => a + x.T['廃棄高'], 0);
   if (tot['廃棄高'] > 0) {
+    if (tot.wasteCost > 0) cause.push([fact(), `廃棄高 ${yen(tot['廃棄高'])}（28日）は、原価に直すと荒利益を約 ${yen(tot.wasteCost)} 押し下げています（荒利益高 ${yen(tot['荒利益高'])} の ${pct(div(tot.wasteCost, tot['荒利益高']), 0)}）。原価率は元データの荒利益高から逆算した推定値です。`]);
     if (endedW > 0) cause.push([fact(), `28日の廃棄高 ${yen(tot['廃棄高'])} のうち ${yen(endedW)}（${pct(endedW / tot['廃棄高'], 0)}）は直近週に発注のない単品。`, guess(), '期間限定品・販売終了品の発注残りの可能性']);
     const dws = DOW.map((d, i) => ({d, w: sc.reduce((a, x) => a + x.W[i]['廃棄高'], 0) / (META.dow_days[d] || 1)})).sort((a, b) => b.w - a.w);
     const avg = dws.reduce((a, x) => a + x.w, 0) / dws.length;
@@ -739,11 +777,11 @@ function renderStores() {
     const nI = its.filter((x) => x.type === 'inc').length, nD = its.filter((x) => x.type === 'dec').length, nW = its.filter((x) => x.type === 'dow').length;
     const opp = its.filter((x) => x.type === 'inc').reduce((a, x) => a + x.opp, 0);
     const tr = tb.insertRow(); tr.style.cursor = 'pointer'; tr.onclick = () => { ST.store = st; render(); };
-    td(tr, `${sh(st)}（${st}）`, 'l'); td(tr, yen(A.saleDay), 'n'); td(tr, yen(A.wasteDay), 'n'); td(tr, pct(A.wasteRate), 'n');
+    td(tr, `${sh(st)}（${st}）`, 'l'); td(tr, yen(A.saleDay), 'n'); td(tr, yen(A.grossDay), 'n'); td(tr, pct(A.gross), 'n'); td(tr, yen(A.wasteDay), 'n'); td(tr, pct(A.wasteRate), 'n');
     td(tr, sgnPct(chg), 'n ' + dirCls(chg, true)); td(tr, nI, 'n pos'); td(tr, nD, 'n neg'); td(tr, nW, 'n'); td(tr, yen(opp), 'n');
     const c = h('div', 'cc'); c.onclick = tr.onclick;
     const hd = h('div', 'hd'); hd.append(h('span', null, sh(st)), h('span', dirCls(chg, true), `廃棄 ${sgnPct(chg)}`));
-    const mg = h('div', 'mg'); [['1日販売高', yen(A.saleDay)], ['1日廃棄高', yen(A.wasteDay)], ['廃棄率', pct(A.wasteRate)], ['発注増', nI + '品'], ['発注減', nD + '品'], ['曜日調整', nW + '品']].forEach(([a, b]) => mg.append(rich(h('div'), [a, ['b', null, b]])));
+    const mg = h('div', 'mg'); [['1日販売高', yen(A.saleDay)], ['1日荒利益高', yen(A.grossDay)], ['荒利益率', pct(A.gross)], ['1日廃棄高', yen(A.wasteDay)], ['廃棄率', pct(A.wasteRate)], ['廃棄で失った荒利益', yen(div(A.wasteCost, A.days)) + '/日'], ['発注増', nI + '品'], ['発注減', nD + '品'], ['曜日調整', nW + '品']].forEach(([a, b]) => mg.append(rich(h('div'), [a, ['b', null, b]])));
     c.append(hd, mg); cards.append(c);
   }
 }
@@ -756,9 +794,9 @@ function filterBar(key, extra) {
   q.oninput = () => { f.q = q.value; f.lim = key === 'all' ? 40 : 30; renderList(key); };
   r1.append(q);
   const sel = (opts, val, on, label) => { const s = h('select'); s.setAttribute('aria-label', label); opts.forEach(([v, t]) => s.add(new Option(t, v))); s.value = val; s.onchange = () => { on(s.value); renderList(key); }; return s; };
-  const sorts = key === 'dec' ? [['prio', '優先度順'], ['yen', '廃棄高順'], ['rate', '廃棄率順'], ['qty', '廃棄数順'], ['freq', '廃棄頻度順']]
+  const sorts = key === 'dec' ? [['prio', '優先度順'], ['yen', '廃棄高順'], ['loss', '失った荒利益順'], ['rate', '廃棄率順'], ['qty', '廃棄数順'], ['freq', '廃棄頻度順']]
     : key === 'inc' ? [['prio', '優先度順'], ['opp', '機会損失順'], ['early', '品切れ率順'], ['time', '品切れが早い順']]
-    : [['prio', '優先度順'], ['score', '影響額順'], ['yen', '廃棄高順'], ['early', '品切れ率順'], ['name', '商品名順']];
+    : [['prio', '優先度順'], ['score', '影響額順'], ['gross', '荒利益高順'], ['grossLow', '荒利益が低い順'], ['yen', '廃棄高順'], ['early', '品切れ率順'], ['name', '商品名順']];
   r1.append(sel(sorts, f.sort, (v) => { f.sort = v; }, '並び替え'));
   r1.append(sel([['', '優先度：すべて'], ['3', '高のみ'], ['2', '中以上']], f.prio, (v) => { f.prio = v; }, '優先度'));
   box.append(r1);
@@ -795,7 +833,8 @@ function listItems(key) {
   const by = {prio: (a, b) => b.prio - a.prio || b.score - a.score, opp: (a, b) => b.opp - a.opp, early: (a, b) => b.earlyRate - a.earlyRate || b.opp - a.opp,
     time: (a, b) => (a.med ?? 9999) - (b.med ?? 9999), yen: (a, b) => b.T['廃棄高'] - a.T['廃棄高'], rate: (a, b) => (b.wasteRate ?? 0) - (a.wasteRate ?? 0),
     qty: (a, b) => b.T['廃棄数'] - a.T['廃棄数'], freq: (a, b) => b.T['廃棄日'] - a.T['廃棄日'] || b.wasteDayRate - a.wasteDayRate,
-    score: (a, b) => b.score - a.score || b.T['販売高'] - a.T['販売高'], name: (a, b) => a.name.localeCompare(b.name, 'ja')};
+    score: (a, b) => b.score - a.score || b.T['販売高'] - a.T['販売高'], name: (a, b) => a.name.localeCompare(b.name, 'ja'),
+    gross: (a, b) => b.gross - a.gross, grossLow: (a, b) => a.gross - b.gross, loss: (a, b) => b.wasteCost - a.wasteCost};
   if (key === 'dec' && f.sort === 'prio') rows.sort((a, b) => (a.ended - b.ended) || by.prio(a, b));
   else rows.sort(by[f.sort] || by.prio);
   return rows;
@@ -842,9 +881,9 @@ function renderList(key) {
     hd.append(t, right); c.append(hd, actBadge(it));
     if (it.why) c.append(h('p', 'why', it.why));
     const mg = h('div', 'mg');
-    const cells = key === 'inc' ? [['17時前品切率', pct(it.earlyRate, 0)], ['品切時刻 中央', hm(it.med)], ['昼前品切', it.T['昼前品切'] + '日'], ['販売数', n0(it.T['販売数'])], ['1日平均仕入', n1(it.avgBuy)], ['廃棄（率）', `${it.T['廃棄数']}（${pct(it.wasteRate ?? 0, 0)}）`], ['前週→直近 品切', weekTxt(it, 'early').text], ['機会損失(推定)', yen(it.opp)], ['発注日', it.orderDays + '日']]
-      : key === 'dec' ? [['廃棄数', it.T['廃棄数'] + '個'], ['廃棄高', yen(it.T['廃棄高'])], ['廃棄率', pct(it.wasteRate)], ['廃棄発生日', `${it.T['廃棄日']}/${it.orderDays}日`], ['1日平均仕入', n1(it.avgBuy)], ['前週→直近 廃棄', weekTxt(it, 'waste').text], ['17時前品切', it.T['早期品切'] + '日'], ['削減目安', yen(it.cutYen)], ['記録在庫（参考）', it.T['在庫記録日'] ? n1(it.T['在庫合計'] / it.T['在庫記録日']) + '個' : '記録なし']]
-      : [['販売数', n0(it.T['販売数'])], ['廃棄（率）', `${it.T['廃棄数']}（${pct(it.wasteRate ?? 0, 0)}）`], ['17時前品切率', pct(it.earlyRate, 0)], ['1日平均仕入', n1(it.avgBuy)], ['廃棄発生日', it.T['廃棄日'] + '日'], ['発注日', it.orderDays + '日']];
+    const cells = key === 'inc' ? [['17時前品切率', pct(it.earlyRate, 0)], ['品切時刻 中央', hm(it.med)], ['昼前品切', it.T['昼前品切'] + '日'], ['販売数', n0(it.T['販売数'])], ['1日平均仕入', n1(it.avgBuy)], ['廃棄（率）', `${it.T['廃棄数']}（${pct(it.wasteRate ?? 0, 0)}）`], ['前週→直近 品切', weekTxt(it, 'early').text], ['機会損失(推定)', yen(it.opp)], ['同 荒利益換算', yen(it.oppGross)], ['荒利益率', pct(it.grossRate)], ['発注日', it.orderDays + '日']]
+      : key === 'dec' ? [['廃棄数', it.T['廃棄数'] + '個'], ['廃棄高', yen(it.T['廃棄高'])], ['廃棄率', pct(it.wasteRate)], ['廃棄発生日', `${it.T['廃棄日']}/${it.orderDays}日`], ['1日平均仕入', n1(it.avgBuy)], ['前週→直近 廃棄', weekTxt(it, 'waste').text], ['17時前品切', it.T['早期品切'] + '日'], ['荒利益高', yen(it.gross)], ['失った荒利益', yen(it.wasteCost)], ['削減目安', yen(it.cutYen)], ['荒利益 改善', yen(it.cutGross)], ['記録在庫（参考）', it.T['在庫記録日'] ? n1(it.T['在庫合計'] / it.T['在庫記録日']) + '個' : '記録なし']]
+      : [['販売数', n0(it.T['販売数'])], ['廃棄（率）', `${it.T['廃棄数']}（${pct(it.wasteRate ?? 0, 0)}）`], ['17時前品切率', pct(it.earlyRate, 0)], ['1日平均仕入', n1(it.avgBuy)], ['廃棄発生日', it.T['廃棄日'] + '日'], ['発注日', it.orderDays + '日'], ['荒利益高', yen(it.gross)], ['荒利益率', pct(it.grossRate)], ['販売高', yen(it.T['販売高'])]];
     cells.forEach(([a, b]) => mg.append(rich(h('div'), [a, ['b', null, b]])));
     c.append(mg);
     if (mode) { c.append(h('div', 'small muted', mode === 'early' ? '曜日別 17時前品切（日/発注日）' : mode === 'waste' ? '曜日別 廃棄数' : '曜日別の提案'), dowStrip(it, mode)); }
@@ -855,18 +894,18 @@ function renderList(key) {
     if (key === 'inc') {
       td(tr, prBadge(it), 'l'); td(tr, nm, 'nm'); td(tr, sh(it.st), 'l'); td(tr, actBadge(it), 'l'); td(tr, it.why, 'why');
       td(tr, n0(it.T['販売数']), 'n'); td(tr, n1(it.avgBuy), 'n'); td(tr, `${it.T['廃棄数']}（${pct(it.wasteRate ?? 0, 0)}）`, 'n'); td(tr, hm(it.med), 'n');
-      td(tr, pct(it.earlyRate, 0), 'n'); td(tr, it.T['昼前品切'] + '日', 'n'); const w = weekTxt(it, 'early'); td(tr, w.text, 'n ' + w.cls); td(tr, yen(it.opp), 'n'); td(tr, dowStrip(it, 'early'), 'l');
+      td(tr, pct(it.earlyRate, 0), 'n'); td(tr, it.T['昼前品切'] + '日', 'n'); const w = weekTxt(it, 'early'); td(tr, w.text, 'n ' + w.cls); td(tr, yen(it.opp), 'n'); td(tr, yen(it.oppGross), 'n'); td(tr, pct(it.grossRate), 'n'); td(tr, dowStrip(it, 'early'), 'l');
     } else if (key === 'dec') {
       const tags = h('div'); tags.append(prBadge(it)); if (it.ended) tags.append(' ', h('span', 'tg end', '販売終了?')); if (it.sub === 'cont') tags.append(' ', h('span', 'tg', '継続'));
       td(tr, tags, 'l'); td(tr, nm, 'nm'); td(tr, sh(it.st), 'l'); td(tr, actBadge(it), 'l'); td(tr, it.why, 'why');
       td(tr, it.T['廃棄数'], 'n'); td(tr, yen(it.T['廃棄高']), 'n'); td(tr, pct(it.wasteRate), 'n'); td(tr, `${it.T['廃棄日']}/${it.orderDays}`, 'n'); td(tr, n1(it.avgBuy), 'n');
-      const w = weekTxt(it, 'waste'); td(tr, w.text, 'n ' + w.cls); td(tr, yen(it.cutYen), 'n'); td(tr, dowStrip(it, 'waste'), 'l');
+      const w = weekTxt(it, 'waste'); td(tr, w.text, 'n ' + w.cls); td(tr, yen(it.gross), 'n' + (it.gross < 0 ? ' neg' : '')); td(tr, yen(it.wasteCost), 'n'); td(tr, yen(it.cutYen), 'n'); td(tr, yen(it.cutGross), 'n'); td(tr, dowStrip(it, 'waste'), 'l');
     } else if (key === 'dow') {
       td(tr, prBadge(it), 'l'); td(tr, nm, 'nm'); td(tr, sh(it.st), 'l'); td(tr, actBadge(it), 'l'); td(tr, it.why, 'why');
-      td(tr, it.T['廃棄数'], 'n'); td(tr, it.T['早期品切'] + '日', 'n'); td(tr, it.orderDays + '日', 'n'); td(tr, dowStrip(it, 'rec'), 'l');
+      td(tr, it.T['廃棄数'], 'n'); td(tr, it.T['早期品切'] + '日', 'n'); td(tr, it.orderDays + '日', 'n'); td(tr, yen(it.gross), 'n' + (it.gross < 0 ? ' neg' : '')); td(tr, pct(it.grossRate), 'n'); td(tr, dowStrip(it, 'rec'), 'l');
     } else {
       td(tr, h('span', 'act ' + it.type, {inc: '▲ 増', dec: '▼ 減', dow: '⇄ 曜日', keep: '－ 維持'}[it.type]), 'l'); td(tr, nm, 'nm'); td(tr, sh(it.st), 'l');
-      td(tr, n0(it.T['販売数']), 'n'); td(tr, it.T['廃棄数'], 'n'); td(tr, pct(it.wasteRate), 'n'); td(tr, pct(it.earlyRate, 0), 'n'); td(tr, it.orderDays + '日', 'n'); td(tr, it.action, 'l');
+      td(tr, n0(it.T['販売数']), 'n'); td(tr, it.T['廃棄数'], 'n'); td(tr, pct(it.wasteRate), 'n'); td(tr, pct(it.earlyRate, 0), 'n'); td(tr, it.orderDays + '日', 'n'); td(tr, yen(it.gross), 'n' + (it.gross < 0 ? ' neg' : '')); td(tr, pct(it.grossRate), 'n'); td(tr, it.action, 'l');
     }
   }
   more.hidden = rows.length <= f.lim;
@@ -884,7 +923,7 @@ function renderDow(sc) {
     const plus = sc.filter((x) => x.type !== 'keep' && x.dows[i].rec === 'p' && !x.dows[i].low && (x.type === 'inc' || x.type === 'dow')).length;
     const minus = sc.filter((x) => x.type !== 'keep' && x.dows[i].rec === 'm' && !x.dows[i].low && (x.type === 'dec' || x.type === 'dow')).length;
     const chk = sc.filter((x) => (x.type === 'dow') && x.dows[i].rec === 'x').length;
-    return {d, days, sales: div(s['販売数'], days), buy: div(s['仕入数'], days), waste: div(s['廃棄数'], days), wasteYen: div(s['廃棄高'], days), early: div(s['早期品切'], s['発注日']), plus, minus, chk};
+    return {d, days, sales: div(s['販売数'], days), buy: div(s['仕入数'], days), waste: div(s['廃棄数'], days), wasteYen: div(s['廃棄高'], days), early: div(s['早期品切'], s['発注日']), grossYen: div(s['荒利益高'], days), plus, minus, chk};
   });
   cols.forEach((c, i) => {
     const K = custAgg('all', (d) => d['曜日'] === c.d), s = {};
@@ -902,6 +941,7 @@ function renderDow(sc) {
   row('平均客数/日', 'cust', k, 'var(--accent)');
   row('平均販売数/日', 'sales', k, 'var(--band)');
   row('平均仕入数/日', 'buy', k, 'var(--band)');
+  row('荒利益高/日', 'grossYen', (v) => '¥' + k(v), 'var(--accent)');
   row('廃棄数/日', 'waste', (v) => v >= 100 ? n0(v) : n1(v), 'var(--dec-fill)');
   row('廃棄高/日（円）', 'wasteYen', k, 'var(--dec-fill)');
   row('17時前品切れ頻度', 'early', (v) => pct(v, 0), 'var(--inc-fill)');
@@ -946,7 +986,7 @@ function renderDetail() {
   LV.forEach(([lv, nm]) => { const b = h('button', 'chip', nm); b.type = 'button'; b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(gl === lv)); b.setAttribute('aria-pressed', String(gl === lv)); b.onclick = () => { ST.glv = lv; render(); }; tabs.append(b); });
   const rows = groupsOf(gl, base).map((c) => {
     const its = base.filter((x) => x[gl] === c), A = agg(its, pi), C = agg(its, ci), Pv = pj == null ? null : agg(its, pj);
-    return {c, par: parentTxt(gl, c), A, saleChg: Pv ? div(C.saleDay - Pv.saleDay, Pv.saleDay) : null, wrDiff: Pv && C.wasteRate != null && Pv.wasteRate != null ? C.wasteRate - Pv.wasteRate : null,
+    return {c, par: parentTxt(gl, c), A, saleChg: Pv ? div(C.saleDay - Pv.saleDay, Pv.saleDay) : null, gChg: Pv ? div(C.grossDay - Pv.grossDay, Math.abs(Pv.grossDay)) : null, wrDiff: Pv && C.wasteRate != null && Pv.wasteRate != null ? C.wasteRate - Pv.wasteRate : null,
       nI: its.filter((x) => x.type === 'inc').length, nD: its.filter((x) => x.type === 'dec').length, nW: its.filter((x) => x.type === 'dow').length, has: its.length > 0};
   }).filter((r) => r.has);
   const toCat = (c) => { ST.lv = gl; ST.cat = c; LF.all.type = ''; go('detail'); setTimeout(() => document.getElementById('ff-all').scrollIntoView({behavior: 'smooth'}), 30); };
@@ -964,12 +1004,12 @@ function renderDetail() {
   const tb = $('catTable'), cards = $('catCards'); tb.replaceChildren(); cards.replaceChildren();
   rows.forEach((r) => {
     const tr = tb.insertRow(); tr.style.cursor = 'pointer'; tr.onclick = () => toCat(r.c); if (ST.cat === r.c && ST.lv === gl) tr.style.background = 'var(--accent-soft)';
-    const nmc = h('div'); nmc.append(r.c); if (r.par) nmc.append(h('span', 'c', r.par)); td(tr, nmc, 'l'); td(tr, yen(r.A['販売高']), 'n'); td(tr, yen(r.A.saleDay), 'n'); td(tr, pct(r.A.sellRate), 'n'); td(tr, pct(r.A.wasteRate), 'n' + (r.A.wasteRate >= 0.08 ? ' neg' : ''));
-    td(tr, yen(r.A['廃棄高']), 'n'); td(tr, pct(r.A.gross), 'n'); td(tr, sgnPct(r.saleChg), 'n ' + dirCls(r.saleChg, false)); td(tr, sgnPt(r.wrDiff), 'n ' + dirCls(r.wrDiff, true));
+    const nmc = h('div'); nmc.append(r.c); if (r.par) nmc.append(h('span', 'c', r.par)); td(tr, nmc, 'l'); td(tr, yen(r.A['販売高']), 'n'); td(tr, yen(r.A.saleDay), 'n'); td(tr, yen(r.A['荒利益高']), 'n'); td(tr, yen(r.A.grossDay), 'n'); td(tr, pct(r.A.gross), 'n'); td(tr, pct(r.A.sellRate), 'n'); td(tr, pct(r.A.wasteRate), 'n' + (r.A.wasteRate >= 0.08 ? ' neg' : ''));
+    td(tr, yen(r.A['廃棄高']), 'n'); td(tr, yen(r.A.wasteCost), 'n'); td(tr, sgnPct(r.saleChg), 'n ' + dirCls(r.saleChg, false)); td(tr, sgnPct(r.gChg), 'n ' + dirCls(r.gChg, false)); td(tr, sgnPt(r.wrDiff), 'n ' + dirCls(r.wrDiff, true));
     td(tr, r.nI || '—', 'n pos'); td(tr, r.nD || '—', 'n neg'); td(tr, r.nW || '—', 'n');
     const c = h('div', 'cc'); c.onclick = tr.onclick;
     const hd = h('div', 'hd'), cn = h('span', null, r.c); if (r.par) cn.append(h('span', 'c', r.par)); hd.append(cn, h('span', r.A.wasteRate >= 0.08 ? 'neg' : 'muted', `廃棄率 ${pct(r.A.wasteRate)}`));
-    const mg = h('div', 'mg'); [['販売高', yen(r.A['販売高'])], ['1日販売高', yen(r.A.saleDay)], ['販売率', pct(r.A.sellRate)], ['廃棄高', yen(r.A['廃棄高'])], ['粗利率', pct(r.A.gross)], ['販売高 前週比', sgnPct(r.saleChg)], ['廃棄率 前週差', sgnPt(r.wrDiff)], ['発注増／減', `${r.nI}／${r.nD}品`], ['曜日調整', r.nW + '品']]
+    const mg = h('div', 'mg'); [['販売高', yen(r.A['販売高'])], ['1日販売高', yen(r.A.saleDay)], ['販売率', pct(r.A.sellRate)], ['荒利益高', yen(r.A['荒利益高'])], ['1日荒利益高', yen(r.A.grossDay)], ['荒利益率', pct(r.A.gross)], ['廃棄高', yen(r.A['廃棄高'])], ['失った荒利益', yen(r.A.wasteCost)], ['荒利益 前週比', sgnPct(r.gChg)], ['販売高 前週比', sgnPct(r.saleChg)], ['廃棄率 前週差', sgnPt(r.wrDiff)], ['発注増／減', `${r.nI}／${r.nD}品`], ['曜日調整', r.nW + '品']]
       .forEach(([a, b]) => mg.append(rich(h('div'), [a, ['b', null, b]])));
     c.append(hd, mg); cards.append(c);
   });
@@ -1008,6 +1048,8 @@ function renderDetail() {
     '天気：「降水量」「最高気温」は全日あり（4店で同じ値＝地域の値）。雨（1mm以上）と雨なし、最高気温の中央値で分けて比較。「天気」のコードは意味の対応表がないため使っていません。',
     '在庫数：仕入・販売のある行の約73%にだけ値があり、品切れした日にも平均2個以上の在庫が記録され、マイナス値（356行）もあるため、閉店時の売場在庫とは確認できません。判定には使わず、発注減の単品に「記録在庫（参考）」として表示するだけにしています。',
     '値のない列：扱い登録SKU数・販売数DEPT構成比・廃棄高構成比・荒利益高前年比・週開始日・年月はすべて空欄（*）。荒利益高・販売率・廃棄率は販売のある行にあり、粗利率・販売率・廃棄率の計算に使っています。',
+    '【荒利益】荒利益高は元CSVの値の合計。荒利益率＝荒利益高÷販売高。元データの荒利益高は「販売高−（販売分＋廃棄分）の原価」で、廃棄が出た日はマイナスになることがあります。空欄（*）は販売も廃棄もない日だけで（販売か廃棄のある行はすべて値あり）、0として合計しています。元CSVの荒利益率・荒利益高前年比の列は使っていません（率は合計から計算、前年比は全行空欄）。',
+    '【荒利益の推定値】推定原価率＝（販売高−荒利益高）÷（販売高＋廃棄高）。廃棄で失った荒利益＝廃棄高×推定原価率。機会損失の荒利益換算＝機会損失×（1−推定原価率）。荒利益の改善目安＝削減目安×推定原価率（減らした分の原価が浮く）。値引き販売があると原価率は高めに出ます。単品で計算できない・外れ値（30%未満か120%超）のときは全体の原価率を使います。',
     '制約：納品時刻・便、値引き、陳列量はデータにないため考慮していません。品切れ後の本当の需要も観測できません。',
   ].forEach((t) => defs.append(h('li', null, t)));
   $('srcNote').textContent = `データ：${META.input}（scripts/build_report_data.py で生成）`;

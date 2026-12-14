@@ -30,10 +30,12 @@ const ok = (cond, msg) => { console.log((cond ? 'OK   ' : 'FAIL ') + msg); if (!
     const r = await p.evaluate(() => {
       const A = window.AICO_APP, I = A.ITEMS;
       const key = (x) => x.st + '|' + x.name;
-      const pt = [0, 1, 2].map((i) => { const a = A.agg(I, i); return {waste: a['廃棄高'], sales: a['販売高'], wasteDay: a.wasteDay}; });
+      const pt = [0, 1, 2].map((i) => { const a = A.agg(I, i); return {waste: a['廃棄高'], sales: a['販売高'], wasteDay: a.wasteDay, gross: a['荒利益高'], grossDay: a.grossDay, grossRate: a.gross}; });
+      const T = A.agg(I, 'all'), wc = I.reduce((a, x) => a + x.wasteCost, 0);
       return {inc: I.filter((x) => x.type === 'inc').map(key), dec: I.filter((x) => x.type === 'dec' && x.sub === 'main').map(key),
         dow: I.filter((x) => x.type === 'dow').map(key), cont: I.filter((x) => x.sub === 'cont').length, pt,
-        opp: I.filter((x) => x.type === 'inc').reduce((a, x) => a + x.opp, 0)};
+        opp: I.filter((x) => x.type === 'inc').reduce((a, x) => a + x.opp, 0),
+        wcTot: T.wasteCost, wcSum: wc, cr: T.costRate, oppG: I.filter((x) => x.type === 'inc').every((x) => x.oppGross <= x.opp && x.oppGross >= 0)};
     });
     const same = (a, b) => a.length === b.length && a.every((x) => b.includes(x));
     ok(same(r.inc, J('chance_items').map((x) => x.id)), `発注増 ${r.inc.length}品 がスクリプトのチャンス商品と一致`);
@@ -41,6 +43,9 @@ const ok = (cond, msg) => { console.log((cond ? 'OK   ' : 'FAIL ') + msg); if (!
     ok(same(r.dow, J('mixed_items').map((x) => x.id)), `曜日調整 ${r.dow.length}品 がスクリプトの振り分け単品と一致`);
     const pt = J('period_total');
     pt.forEach((x, i) => ok(Math.abs(x['廃棄高'] - r.pt[i].waste) < 1 && Math.abs(x['販売高'] - r.pt[i].sales) < 1 && Math.abs(x['1日廃棄高'] - r.pt[i].wasteDay) < 1, `${x['期間']} の廃棄高・販売高・1日廃棄高が period_total と一致`));
+    pt.forEach((x, i) => ok(Math.abs(x['荒利益高'] - r.pt[i].gross) < 1 && Math.abs(x['1日荒利益高'] - r.pt[i].grossDay) < 1 && Math.abs(x['荒利益率'] - r.pt[i].grossRate * 100) < 0.01, `${x['期間']} の荒利益高 ${x['荒利益高']}・1日荒利益高・荒利益率 ${x['荒利益率']}% がスクリプトと一致`));
+    ok(r.cr > 0.5 && r.cr < 0.9 && Math.abs(r.wcSum - r.wcTot) / r.wcTot < 0.1, `廃棄で失った荒利益（推定）：全体 ${Math.round(r.wcTot)}・単品の合計 ${Math.round(r.wcSum)}（推定原価率 ${(r.cr * 100).toFixed(1)}%）`);
+    ok(r.oppG, '機会損失の荒利益換算は 0以上・機会損失以下');
     const opp = J('chance_items').reduce((a, x) => a + x['機会売上'], 0);
     ok(Math.abs(opp - r.opp) < 5, `機会損失の合計 ${Math.round(r.opp)} がスクリプト ${Math.round(opp)} と一致`);
     console.log(`     継続廃棄（追加分）${r.cont}品`);
@@ -91,10 +96,16 @@ const ok = (cond, msg) => { console.log((cond ? 'OK   ' : 'FAIL ') + msg); if (!
     await p.click(w >= 1024 ? '#catTable tr:first-child' : '#catCards .cc:first-child'); await p.waitForTimeout(80);
     const f = await p.evaluate(() => ({v: document.getElementById('fCat').value, lv: window.AICO_APP.ST.lv}));
     ok(f.lv === 'cls' && f.v.startsWith('cls\t'), `${w}px CLASS の行を押すと上部の分類が ${f.v.replace('\t', '：')} に切り替わる`);
-    await p.selectOption('#fCat', ''); await p.click('#lvTabs button:nth-child(1)');
+    await p.selectOption('#fCat', ''); await p.click('#lvTop button:nth-child(1)');
+    // 上部の階層タブ：押すとプルダウンがその階層の値だけになり、詳細の集計単位も切り替わる
+    for (const [t, n] of [[2, 3], [3, 7], [4, 25], [5, 65], [1, 20]]) {
+      await p.click(`#lvTop button:nth-child(${t})`);
+      const q = await p.evaluate(() => ({opts: document.getElementById('fCat').options.length - 1, lb: document.getElementById('fCatLb').textContent, glv: window.AICO_APP.ST.glv, lv: window.AICO_APP.ST.lv, sw: document.documentElement.scrollWidth, vw: document.documentElement.clientWidth}));
+      ok(q.opts === n && q.glv === q.lv && q.sw <= q.vw, `${w}px 上部タブ「${q.lb}」：プルダウン${q.opts}件・詳細も同じ単位・横スクロールなし`);
+    }
     // 店舗・期間・カテゴリを切り替えてもエラーが出ない
     for (const s of ['豊中服部元町一丁目', '吹田豊津中学校前', '新御堂筋上新田', '吹田青山台三丁目', '']) {
-      await p.selectOption('#fStore', s); await p.selectOption('#fPer', '1'); await p.selectOption('#fCat', ['cat\tおにぎり', 'div\tデリカ', 'dept\t米飯', 'cls\tおにぎり', 'scl\tサンドイッチ'][s.length % 5]);
+      await p.selectOption('#fStore', s); await p.selectOption('#fPer', '1'); { const t = s.length % 5, v = ['cat\tおにぎり', 'div\tデリカ', 'dept\t米飯', 'cls\tおにぎり', 'scl\tサンドイッチ'][t]; await p.click(`#lvTop button:nth-child(${t + 1})`); await p.selectOption('#fCat', v); }
       for (let i = 0; i < 5; i++) { await p.click(w >= 1024 ? `#tabs button:nth-child(${i + 1})` : `#bnav button:nth-child(${i + 1})`); }
       await p.selectOption('#fPer', 'all'); await p.selectOption('#fCat', '');
     }
