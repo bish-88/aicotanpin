@@ -18,7 +18,7 @@ AICO単品データ（日 × 店舗 × 単品）から、**廃棄を減らす単
 │   └── 指標定義.md            … 販売率・廃棄率・17時前品切・チャンス判定などの定義
 ├── report/
 │   ├── index.html             … 発注改善ダッシュボード（ブラウザで開くだけで動く・外部通信なし）
-│   └── data/                  … 集計データ（JSON）と data.js（items.json＝店舗×単品×期間・曜日の明細）
+│   └── data/data.enc.js       … 暗号化した集計データ（平文のJSONは手元にだけ生成され、コミットされません）
 ├── powerbi/
 │   ├── AICO_PowerBI用データ.xlsx … Power BI取り込み用（日別単品・商品判定・各マスタ・DAX・使い方）
 │   └── AICO_DAXメジャー.txt      … DAXメジャー（貼り付け用）
@@ -32,7 +32,7 @@ AICO単品データ（日 × 店舗 × 単品）から、**廃棄を減らす単
 
 ### ダッシュボードを見る
 
-`report/index.html` をブラウザで開きます（ダブルクリックで可。外部のライブラリやAPIは使っていません）。GitHub Pages では https://bish-88.github.io/aicotanpin/ で開けます。
+`report/index.html` をブラウザで開き、**パスワードを入力**します（ダブルクリックで可。外部のライブラリやAPIは使っていません）。データは AES-256-GCM で暗号化されていて、正しいパスワードを入れたときだけブラウザ内で復号されます。同じタブでは再入力不要です。パスワードはリポジトリのどこにも書いていません。GitHub Pages では https://bish-88.github.io/aicotanpin/ で開けます。
 
 - 画面上部で **店舗・期間・カテゴリ** を選ぶと、KPI・商品一覧・グラフ・自動コメントがすべて連動します。
 - スマホでは下部ナビ（概要｜発注増｜発注減｜曜日別｜詳細）、PCでは上部タブで切り替えます。スマホでは商品をカード、PCでは表で表示します。
@@ -47,7 +47,7 @@ AICO単品データ（日 × 店舗 × 単品）から、**廃棄を減らす単
 
 ```bash
 npm i -D playwright   # または既存の playwright を利用
-node tests/check_report.js
+AICO_PASSWORD=（パスワード） node tests/check_report.js
 ```
 
 スクリプトの判定結果（チャンス166・減らす36・振り分け22）や期間別の廃棄高と画面側の再計算が一致すること、375/390/430/768/1280px で横スクロールが出ないこと、店舗・期間・カテゴリの切り替えでエラーが出ないことを確認します。
@@ -63,10 +63,10 @@ GitHub Pages を有効にすると `report/index.html` を URL で共有でき�
 ```bash
 pip install pandas numpy
 mkdir -p data/raw   # ここに元CSVを置く（.gitignore 済みでコミットされません）
-python scripts/build_report_data.py data/raw/AICO11_16to11_30.csv data/raw/AICO12_1to12_13.csv
+AICO_PASSWORD=（ダッシュボードのパスワード） python scripts/build_report_data.py data/raw/AICO11_16to11_30.csv data/raw/AICO12_1to12_13.csv
 ```
 
-`report/data/` が上書きされ、`report/index.html` の分析（判定・コメント・グラフ）も自動で更新されます。期間区分・対象店舗・判定の閾値はスクリプト冒頭の「判定パラメータ」で変更できます（新しい期間を追加する場合は `PERIODS` と比較対象 `PREV`/`CUR` を変更）。
+`report/data/data.enc.js`（暗号化データ・コミットするのはこれだけ）と、確認用の平文JSON（コミットされない）が作られ、`report/index.html` の分析（判定・コメント・グラフ）も自動で更新されます。期間区分・対象店舗・判定の閾値はスクリプト冒頭の「判定パラメータ」で変更できます（新しい期間を追加する場合は `PERIODS` と比較対象 `PREV`/`CUR` を変更）。
 このスクリプトの出力は、Claude上で作成した元のWebレポートの数値（期間別廃棄高、商品判定の件数 224件など）と一致することを確認済みです。
 
 Power BI 用 Excel は現時点ではスクリプトから再生成していません。期間を更新する場合は Excel の「使い方」シート末尾の手順に従ってください。
@@ -74,7 +74,8 @@ Power BI 用 Excel は現時点ではスクリプトから再生成していま�
 ## データの取り扱い
 
 - **元の単品CSV（約13MB・12MB）はリポジトリに含めていません。** サイズが大きいことに加え、営業部名・MC名・MO名などの社内情報や担当者名を含むためです。再集計するときは各自 `data/raw/` に置いてください。
-- `report/data/` と `powerbi/` には、店舗別・単品別の販売高・廃棄高が含まれます。**このリポジトリは公開（Public）設定のため、これらのデータは誰でも閲覧できます。** 公開範囲を変える場合は Settings → General → Danger Zone → Change visibility から非公開にしてください。
+- ダッシュボードのデータは暗号化していますが、**パスワードが4桁の数字のため、暗号化ファイルを入手した人が総当たりすれば解読できます**（1回の試行に約0.5秒かかるようにしてあり、手作業での推測は困難ですが、専用の機械なら短時間で可能です）。社外秘として守るには、リポジトリを非公開にするか、より長いパスワードにしてください。
+- `powerbi/` のExcel、`docs/分析サマリー.md`、過去のコミット（PR 1 時点の平文JSON）には、店舗別・単品別の販売高・廃棄高が平文で残っています。**このリポジトリは公開（Public）設定のため、これらのデータは誰でも閲覧できます。** 公開範囲を変える場合は Settings → General → Danger Zone → Change visibility から非公開にしてください。
 
 ## 主な定義（詳細は [docs/指標定義.md](docs/指標定義.md)）
 

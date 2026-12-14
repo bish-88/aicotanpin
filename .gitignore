@@ -1,6 +1,10 @@
 # 元の単品CSV（社内データ・個人名を含むためコミットしない）
 data/raw/
 *.csv
+# 平文の集計データ（公開リポジトリには暗号化した data.enc.js だけを置く）
+report/data/*
+!report/data/data.enc.js
 __pycache__/
+node_modules/
 .DS_Store
 ~$*.xlsx

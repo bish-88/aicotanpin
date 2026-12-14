@@ -12,7 +12,10 @@
 判定基準は docs/指標定義.md を参照。基準値は下の「判定パラメータ」で変更できます。
 """
 import argparse
+import base64
+import gzip
 import json
+import os
 from pathlib import Path
 
 import numpy as np
@@ -315,10 +318,32 @@ def judge_items(d):
     return w_rows, m_rows, c_rows, cc_rows
 
 
+PBKDF2_ITER = 1_000_000
+
+
+def write_encrypted(path, data, password):
+    """データを gzip → AES-256-GCM（鍵は PBKDF2-SHA256）で暗号化して JS として書き出す。
+
+    ブラウザ側は report/index.html が WebCrypto で同じ手順を逆にたどって復号する。
+    """
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
+    from cryptography.hazmat.primitives import hashes
+    salt, iv = os.urandom(16), os.urandom(12)
+    key = PBKDF2HMAC(algorithm=hashes.SHA256(), length=32, salt=salt, iterations=PBKDF2_ITER).derive(password.encode('utf-8'))
+    raw = gzip.compress(json.dumps(data, ensure_ascii=False, separators=(',', ':')).encode('utf-8'), mtime=0)
+    ct = AESGCM(key).encrypt(iv, raw, None)
+    b64 = lambda b: base64.b64encode(b).decode('ascii')
+    blob = {'v': 1, 'kdf': 'PBKDF2-SHA256', 'iter': PBKDF2_ITER, 'salt': b64(salt), 'iv': b64(iv), 'ct': b64(ct)}
+    path.write_text('window.AICO_ENC = ' + json.dumps(blob) + ';\n', encoding='ascii')
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('csv', nargs='+', help='元の単品CSV（cp932）')
     ap.add_argument('--out', default=str(Path(__file__).resolve().parent.parent / 'report' / 'data'))
+    ap.add_argument('--password', default=os.environ.get('AICO_PASSWORD'),
+                    help='ダッシュボードのパスワード（環境変数 AICO_PASSWORD でも可）。指定すると暗号化した data.enc.js を出力')
     a = ap.parse_args()
     d = load(a.csv)
     label = ', '.join(Path(p).name for p in a.csv)
@@ -333,6 +358,11 @@ def main():
                                           encoding='utf-8')
     (out / 'data.js').write_text('window.AICO_DATA = ' + json.dumps(data, ensure_ascii=False, separators=(',', ':'))
                                  + ';\n', encoding='utf-8')
+    if a.password:
+        write_encrypted(out / 'data.enc.js', data, a.password)
+        print('data.enc.js を暗号化して出力しました（公開してよいのはこのファイルだけです）')
+    else:
+        print('注意: --password を指定していないため data.enc.js は更新していません')
     for k, v in data.items():
         n = len(v['rows']) if isinstance(v, dict) and 'rows' in v else len(v)
         print(f'{k:14s} {n:5d} 行')

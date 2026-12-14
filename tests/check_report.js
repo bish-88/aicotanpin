@@ -1,5 +1,6 @@
 // report/index.html の表示・集計チェック（Playwright）
-// 使い方: node tests/check_report.js   （playwright が必要。CDNなどの外部通信はしません）
+// 使い方: AICO_PASSWORD=xxxx node tests/check_report.js
+// （playwright が必要。先に scripts/build_report_data.py で report/data/*.json を作っておくこと。外部通信はしません）
 const path = require('path');
 const fs = require('fs');
 const {chromium} = require('playwright');
@@ -7,6 +8,13 @@ const {chromium} = require('playwright');
 const ROOT = path.resolve(__dirname, '..');
 const URL = 'file://' + path.join(ROOT, 'report', 'index.html');
 const OUT = process.env.SHOT_DIR || '';
+const PW = process.env.AICO_PASSWORD;   // パスワードはリポジトリに書かず、環境変数で渡す
+if (!PW) { console.error('AICO_PASSWORD を指定してください（例: AICO_PASSWORD=xxxx node tests/check_report.js）'); process.exit(2); }
+async function openUnlocked(p) {
+  await p.goto(URL);
+  await p.fill('#pw', '0000'); await p.click('#pwBtn'); await p.waitForFunction(() => /違います/.test(document.getElementById('lockMsg').textContent), null, {timeout: 20000});
+  await p.fill('#pw', PW); await p.click('#pwBtn'); await p.waitForFunction(() => window.AICO_APP, null, {timeout: 20000});
+}
 const J = (n) => JSON.parse(fs.readFileSync(path.join(ROOT, 'report', 'data', n + '.json'), 'utf8')).rows;
 let fail = 0;
 const ok = (cond, msg) => { console.log((cond ? 'OK   ' : 'FAIL ') + msg); if (!cond) fail++; };
@@ -17,7 +25,8 @@ const ok = (cond, msg) => { console.log((cond ? 'OK   ' : 'FAIL ') + msg); if (!
   {
     const p = await b.newPage();
     const errs = []; p.on('pageerror', (e) => errs.push(String(e))); p.on('console', (m) => { if (m.type() === 'error') errs.push(m.text()); });
-    await p.goto(URL);
+    await openUnlocked(p);
+    ok(true, '間違ったパスワードでは開かず、正しいパスワードで復号できる');
     const r = await p.evaluate(() => {
       const A = window.AICO_APP, I = A.ITEMS;
       const key = (x) => x.st + '|' + x.name;
@@ -42,7 +51,7 @@ const ok = (cond, msg) => { console.log((cond ? 'OK   ' : 'FAIL ') + msg); if (!
   for (const w of [375, 390, 430, 768, 1280]) {
     const p = await b.newPage({viewport: {width: w, height: 860}});
     const errs = []; p.on('pageerror', (e) => errs.push(String(e)));
-    await p.goto(URL);
+    await openUnlocked(p);
     const pages = ['overview', 'inc', 'dec', 'dow', 'detail'];
     for (let i = 0; i < pages.length; i++) {
       const sel = w >= 1024 ? `#tabs button:nth-child(${i + 1})` : `#bnav button:nth-child(${i + 1})`;

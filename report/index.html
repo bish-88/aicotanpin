@@ -177,6 +177,20 @@ dialog::backdrop{background:rgba(15,23,42,.45)}
 .btn{border:1px solid var(--rule-2);background:var(--panel);border-radius:8px;padding:7px 14px;font-weight:700;cursor:pointer}
 .btn.pri{background:var(--band);color:#fff;border-color:var(--band)}
 .foot{font-size:11px;color:var(--ink-3);display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;border-top:1px solid var(--rule);padding-top:10px}
+/* パスワード画面 */
+.lock{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px;background:var(--bg);border-top:8px solid var(--band)}
+.lock[hidden],[data-locked][hidden]{display:none!important}
+.lock-in{width:min(380px,100%);background:var(--panel);border:1px solid var(--rule);border-radius:12px;padding:26px 26px 18px;display:flex;flex-direction:column;gap:8px;box-shadow:var(--shadow)}
+.lock-in .eb{font-size:10px;letter-spacing:.16em;color:var(--ink-3);font-weight:700}
+.lock-in h1{margin:0;font-size:19px}
+.lock-in p{margin:0;font-size:13px;color:var(--ink-2)}
+.lock-in label{font-size:12px;font-weight:700;color:var(--ink-2);margin-top:8px}
+.lock-in input{border:1px solid var(--rule-2);border-radius:8px;padding:11px 12px;font-size:18px;letter-spacing:.3em;background:var(--bg)}
+.lock-in input:focus{outline:2px solid var(--accent);outline-offset:1px}
+.lock-in button{background:var(--band);color:#fff;border:0;border-radius:8px;padding:11px;font-weight:800;font-size:14px;cursor:pointer}
+.lock-in button:disabled{opacity:.6;cursor:wait}
+.lock-msg{color:var(--dec)!important;font-weight:700;min-height:1.4em}
+.lock-foot{text-align:right;font-size:11px!important;color:var(--ink-3)!important;letter-spacing:.1em;margin-top:6px!important}
 /* タブレット以上 */
 @media (min-width:640px){
   .kpis{grid-template-columns:repeat(4,minmax(0,1fr))}
@@ -207,10 +221,22 @@ dialog::backdrop{background:rgba(15,23,42,.45)}
   .g2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
 }
 </style>
-<script src="data/data.js"></script>
+<script src="data/data.enc.js"></script>
 </head>
 <body>
-<header class="top">
+<section class="lock" id="lock">
+  <form class="lock-in" id="lockForm" autocomplete="off">
+    <span class="eb">AICO · ORDER DECISION</span>
+    <h1>AICO単品 発注改善ダッシュボード</h1>
+    <p>このダッシュボードは関係者限定です。パスワードを入力してください。</p>
+    <label for="pw">パスワード</label>
+    <input id="pw" type="password" inputmode="numeric" autocomplete="current-password" required>
+    <button type="submit" id="pwBtn">開く</button>
+    <p class="lock-msg" id="lockMsg" role="alert"></p>
+    <p class="lock-foot">Made by Biswash</p>
+  </form>
+</section>
+<header class="top" data-locked hidden>
   <div class="top-in">
     <div class="ttl"><div style="min-width:0"><span class="eb">AICO · ORDER DECISION</span><h1>AICO単品 発注改善ダッシュボード</h1></div><button class="gear" id="openSet" type="button" aria-haspopup="dialog">⚙ 判定基準</button></div>
     <div class="flt">
@@ -220,9 +246,9 @@ dialog::backdrop{background:rgba(15,23,42,.45)}
     </div>
   </div>
 </header>
-<nav class="tabs" aria-label="メニュー"><div class="tabs-in" id="tabs"></div></nav>
+<nav class="tabs" aria-label="メニュー" data-locked hidden><div class="tabs-in" id="tabs"></div></nav>
 
-<main>
+<main data-locked hidden>
   <!-- 概要 -->
   <section class="page" id="p-overview">
     <div class="sec">
@@ -315,7 +341,7 @@ dialog::backdrop{background:rgba(15,23,42,.45)}
   </section>
 </main>
 
-<nav class="bnav" id="bnav" aria-label="メニュー"></nav>
+<nav class="bnav" id="bnav" aria-label="メニュー" data-locked hidden></nav>
 
 <dialog id="dlgSet"><form method="dialog" class="dlg" id="setForm">
   <header><h2>判定基準の設定</h2><button class="btn" value="cancel" type="submit">閉じる</button></header>
@@ -344,7 +370,7 @@ dialog::backdrop{background:rgba(15,23,42,.45)}
 </form></dialog>
 
 <script>
-(() => {
+window.AICO_START = () => {
 'use strict';
 const D = window.AICO_DATA;
 if (!D || !D.items || !D.meta) { document.querySelector('main').textContent = 'データ（data/data.js）を読み込めませんでした。scripts/build_report_data.py を実行してください。'; return; }
@@ -990,6 +1016,38 @@ function render() {
 
 judgeAll(); buildTop(); setupSettings(); render();
 window.AICO_APP = {ITEMS, agg, judgeAll, get SET() { return SET; }};   // テスト用
+};
+
+// ---------- パスワード（データは AES-256-GCM で暗号化。正しいパスワードでだけ復号できる） ----------
+(() => {
+  const E = window.AICO_ENC, form = document.getElementById('lockForm'), pw = document.getElementById('pw'), msg = document.getElementById('lockMsg'), btn = document.getElementById('pwBtn');
+  const b64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+  async function unlock(pass) {
+    const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(pass), 'PBKDF2', false, ['deriveKey']);
+    const key = await crypto.subtle.deriveKey({name: 'PBKDF2', salt: b64(E.salt), iterations: E.iter, hash: 'SHA-256'}, base, {name: 'AES-GCM', length: 256}, false, ['decrypt']);
+    const raw = await crypto.subtle.decrypt({name: 'AES-GCM', iv: b64(E.iv)}, key, b64(E.ct));
+    const text = await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+    return JSON.parse(text);
+  }
+  async function open(pass, remember) {
+    btn.disabled = true; msg.textContent = '確認しています…';
+    try {
+      window.AICO_DATA = await unlock(pass);
+    } catch (e) {
+      btn.disabled = false; msg.textContent = 'パスワードが違います'; pw.select(); try { sessionStorage.removeItem('aico-pw'); } catch (x) { /* */ } return;
+    }
+    if (remember) { try { sessionStorage.setItem('aico-pw', pass); } catch (x) { /* 保存できなくても続行 */ } }
+    document.getElementById('lock').hidden = true;
+    document.querySelectorAll('[data-locked]').forEach((e) => { e.hidden = false; });
+    window.AICO_START();
+  }
+  if (!E || !window.crypto || !crypto.subtle || typeof DecompressionStream === 'undefined') {
+    msg.textContent = !E ? 'データ（data/data.enc.js）を読み込めませんでした。' : 'このブラウザは暗号化に対応していません。最新のブラウザで開いてください。';
+    btn.disabled = true; return;
+  }
+  form.addEventListener('submit', (e) => { e.preventDefault(); open(pw.value.trim(), true); });
+  let saved = null; try { saved = sessionStorage.getItem('aico-pw'); } catch (x) { /* */ }
+  if (saved) open(saved, false); else pw.focus();
 })();
 </script>
 </body>
