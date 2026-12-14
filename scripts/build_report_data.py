@@ -183,7 +183,8 @@ def build_items(d):
     d['廃棄日'] = (d.廃棄数 > 0).astype(int)
     d['在庫記録日'] = d['在庫数'].notna().astype(int)        # 在庫数は一部の行にしかない（意味は docs/指標定義.md）
     d['在庫合計'] = d['在庫数'].fillna(0)
-    k = ['店舗名', 'DEPT名', 'CLASS名', '報告カテゴリ', '商品名']
+    # DIV名・SUBCLASS名は単品ごとに1つ（店舗×DEPT×CLASS×商品で一意なことを確認済み）なので、キーに足しても行は分かれない
+    k = ['店舗名', 'DEPT名', 'CLASS名', '報告カテゴリ', '商品名', 'DIV名', 'SUBCLASS名']
     d['報告カテゴリ'] = d['報告カテゴリ'].fillna('（対応なし）')
     med = d.groupby(k).soT.median()   # judge_items の「品切時刻中央」と同じ定義
     d = d[(d[['仕入数', '販売数', '廃棄数']].sum(axis=1) > 0)]
@@ -204,8 +205,8 @@ def build_items(d):
         m = med.get(key, np.nan)
         rows.append([key[0], key[1], key[2], key[3], key[4],
                      [int(round(v)) for v in r.tolist()], None if pd.isna(m) else int(m),
-                     vec(per, pnames, '期間'), vec(dow, list(DOW), '曜日')])
-    return {'cols': ['店舗名', 'DEPT名', 'CLASS名', '報告カテゴリ', '商品名', '合計', '品切時刻中央分', '期間別', '曜日別'],
+                     vec(per, pnames, '期間'), vec(dow, list(DOW), '曜日'), key[5], key[6]])
+    return {'cols': ['店舗名', 'DEPT名', 'CLASS名', '報告カテゴリ', '商品名', '合計', '品切時刻中央分', '期間別', '曜日別', 'DIV名', 'SUBCLASS名'],
             'stats': ITEM_STATS, 'periods': pnames, 'dows': list(DOW), 'rows': rows}
 
 
