@@ -12,7 +12,10 @@
 判定基準は docs/指標定義.md を参照。基準値は下の「判定パラメータ」で変更できます。
 """
 import argparse
+import base64
+import gzip
 import json
+import os
 from pathlib import Path
 
 import numpy as np
@@ -34,6 +37,7 @@ WASTE_RATE = 0.12             # 減らす／振り分け：廃棄率12%以上
 WASTE_YEN = 1000              # 減らす／振り分け：廃棄高1,000円以上
 WASTE_EARLY_RATE = 0.3        # 減らす：17時前品切30%未満、振り分け：30%以上
 CHAIN_MIN_STORES = 3          # 全店共通チャンス：3店舗以上
+LUNCH_PEAK_MIN = 12 * 60      # 「昼ピーク前の品切れ」とみなす時刻（12:00より前）
 
 # 元データのCLASS名 → レポートの20カテゴリ（指定順）
 CLASS_MAP = {
@@ -51,6 +55,7 @@ CATEGORIES = ['弁当', 'チルド弁当', '常温寿司', 'おにぎり', '調�
               '菓子パン', '惣菜パン', '健康・機能性ベーカリー', 'カット野菜', 'カットフルーツ']
 DOW = '月火水木金土日'
 NUM_COLS = ['仕入数', '販売数', '廃棄数', '廃棄高', '販売高', '荒利益高', '品切回数']
+DAY_COLS = ['客数', '降水量', '最高気温', '最低気温', '湿度']   # 店舗×日で1つの値（全単品の行に同じ値）
 
 
 def r0(v, n=0):
@@ -80,6 +85,9 @@ def load(paths):
     d = d[d['期間'].notna()].copy()
     for c in NUM_COLS:
         d[c] = pd.to_numeric(d[c], errors='coerce').fillna(0)
+    for c in DAY_COLS + ['在庫数']:
+        d[c] = pd.to_numeric(d[c], errors='coerce')   # '*' は欠損のまま（0にしない）
+    d['天気コード'] = d['天気'].astype(str).str.strip("'") if '天気' in d else None
     d['soT'] = d['品切時刻'].map(to_min)
     d['曜日'] = d.date.dt.dayofweek.map(lambda i: DOW[i])
     d['早期品切'] = ((d.品切回数 > 0) & (d.soT < EARLY_SOLDOUT_MIN) & (d.販売数 > 0)).astype(int)
@@ -129,7 +137,76 @@ def build(d, input_label):
     # 店舗×単品の判定
     W, M, C, cc = judge_items(d)
     out['waste_items'], out['mixed_items'], out['chance_items'], out['chain_chance'] = W, M, C, cc
+
+    # 画面側で判定基準を変えて再判定するための明細（店舗×単品の合計・期間別・曜日別）
+    out['items'] = build_items(d)
+    out['days'] = build_days(d)
+    out['meta'] = {
+        'stores': STORES, 'periods': [{'期間': p, '開始': s, '終了': e, '日数': int(nd.get(p, 0))} for p, s, e in PERIODS],
+        'prev': PREV, 'cur': CUR, 'categories': CATEGORIES, 'class_map': CLASS_MAP,
+        'dow_days': {w: int(d[d.曜日 == w].date.nunique()) for w in DOW},
+        'thresholds': {'min_order_days': MIN_ORDER_DAYS, 'early_soldout_min': EARLY_SOLDOUT_MIN,
+                       'chance_early_rate': CHANCE_EARLY_RATE, 'chance_max_waste': CHANCE_MAX_WASTE,
+                       'waste_rate': WASTE_RATE, 'waste_yen': WASTE_YEN, 'waste_early_rate': WASTE_EARLY_RATE,
+                       'chain_min_stores': CHAIN_MIN_STORES, 'lunch_peak_min': LUNCH_PEAK_MIN},
+        'input': input_label,
+    }
     return out
+
+
+ITEM_STATS = ['仕入数', '販売数', '廃棄数', '廃棄高', '販売高', '荒利益高', '発注日', '早期品切', '昼前品切', '品切日', '廃棄日',
+              '在庫記録日', '在庫合計']
+
+
+def build_days(d):
+    """店舗×日の客数・天気と、AICO単品の販売・廃棄の合計。客数は店舗全体の客数（AICO以外も含む）。"""
+    g = d.groupby(['店舗名', 'date'])
+    day = g[DAY_COLS].first().join(g['天気コード'].first()).join(g['期間'].first()).join(g['曜日'].first())
+    day = day.join(g[['販売高', '廃棄高', '販売数', '廃棄数']].sum()).reset_index()
+    cols = ['店舗名', '日付', '期間', '曜日', '客数', '降水量', '最高気温', '最低気温', '湿度', '天気コード', '販売高', '廃棄高', '販売数', '廃棄数']
+    rows = []
+    for r in day.itertuples():
+        rows.append([r.店舗名, r.date.strftime('%Y-%m-%d'), r.期間, r.曜日] +
+                    [None if pd.isna(v) else (int(v) if float(v).is_integer() else float(v)) for v in (r.客数, r.降水量, r.最高気温, r.最低気温, r.湿度)] +
+                    [r.天気コード, int(r.販売高), int(r.廃棄高), int(r.販売数), int(r.廃棄数)])
+    return {'cols': cols, 'rows': rows}
+
+
+def build_items(d):
+    """店舗×単品ごとに、28日合計・期間別・曜日別の基本量をまとめる（判定は画面側で行う）。
+
+    出力は列名＋行配列の形にしてサイズを抑える。統計量の並びは ITEM_STATS。
+    """
+    d = d.copy()
+    d['昼前品切'] = ((d.品切回数 > 0) & (d.soT < LUNCH_PEAK_MIN) & (d.販売数 > 0)).astype(int)
+    d['品切日'] = ((d.品切回数 > 0) & (d.販売数 > 0)).astype(int)
+    d['廃棄日'] = (d.廃棄数 > 0).astype(int)
+    d['在庫記録日'] = d['在庫数'].notna().astype(int)        # 在庫数は一部の行にしかない（意味は docs/指標定義.md）
+    d['在庫合計'] = d['在庫数'].fillna(0)
+    k = ['店舗名', 'DEPT名', 'CLASS名', '報告カテゴリ', '商品名']
+    d['報告カテゴリ'] = d['報告カテゴリ'].fillna('（対応なし）')
+    med = d.groupby(k).soT.median()   # judge_items の「品切時刻中央」と同じ定義
+    d = d[(d[['仕入数', '販売数', '廃棄数']].sum(axis=1) > 0)]
+    tot = d.groupby(k)[ITEM_STATS].sum()
+    per = d.groupby(k + ['期間'])[ITEM_STATS].sum()
+    dow = d.groupby(k + ['曜日'])[ITEM_STATS].sum()
+    pnames = [p for p, _, _ in PERIODS]
+    rows = []
+    for key, r in tot.iterrows():
+        def vec(frame, labels, lv):
+            out = []
+            for lab in labels:
+                try:
+                    out.append([int(round(v)) for v in frame.loc[key + (lab,)].tolist()])
+                except KeyError:
+                    out.append([0] * len(ITEM_STATS))
+            return out
+        m = med.get(key, np.nan)
+        rows.append([key[0], key[1], key[2], key[3], key[4],
+                     [int(round(v)) for v in r.tolist()], None if pd.isna(m) else int(m),
+                     vec(per, pnames, '期間'), vec(dow, list(DOW), '曜日')])
+    return {'cols': ['店舗名', 'DEPT名', 'CLASS名', '報告カテゴリ', '商品名', '合計', '品切時刻中央分', '期間別', '曜日別'],
+            'stats': ITEM_STATS, 'periods': pnames, 'dows': list(DOW), 'rows': rows}
 
 
 def build_cat_store(d, nd):
@@ -241,10 +318,32 @@ def judge_items(d):
     return w_rows, m_rows, c_rows, cc_rows
 
 
+PBKDF2_ITER = 1_000_000
+
+
+def write_encrypted(path, data, password):
+    """データを gzip → AES-256-GCM（鍵は PBKDF2-SHA256）で暗号化して JS として書き出す。
+
+    ブラウザ側は report/index.html が WebCrypto で同じ手順を逆にたどって復号する。
+    """
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
+    from cryptography.hazmat.primitives import hashes
+    salt, iv = os.urandom(16), os.urandom(12)
+    key = PBKDF2HMAC(algorithm=hashes.SHA256(), length=32, salt=salt, iterations=PBKDF2_ITER).derive(password.encode('utf-8'))
+    raw = gzip.compress(json.dumps(data, ensure_ascii=False, separators=(',', ':')).encode('utf-8'), mtime=0)
+    ct = AESGCM(key).encrypt(iv, raw, None)
+    b64 = lambda b: base64.b64encode(b).decode('ascii')
+    blob = {'v': 1, 'kdf': 'PBKDF2-SHA256', 'iter': PBKDF2_ITER, 'salt': b64(salt), 'iv': b64(iv), 'ct': b64(ct)}
+    path.write_text('window.AICO_ENC = ' + json.dumps(blob) + ';\n', encoding='ascii')
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('csv', nargs='+', help='元の単品CSV（cp932）')
     ap.add_argument('--out', default=str(Path(__file__).resolve().parent.parent / 'report' / 'data'))
+    ap.add_argument('--password', default=os.environ.get('AICO_PASSWORD'),
+                    help='ダッシュボードのパスワード（環境変数 AICO_PASSWORD でも可）。指定すると暗号化した data.enc.js を出力')
     a = ap.parse_args()
     d = load(a.csv)
     label = ', '.join(Path(p).name for p in a.csv)
@@ -252,12 +351,21 @@ def main():
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     for name, rows in data.items():
+        if name in ('items', 'meta', 'days'):
+            (out / f'{name}.json').write_text(json.dumps(rows, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
+            continue
         (out / f'{name}.json').write_text(json.dumps({'rows': rows, 'input': label}, ensure_ascii=False, indent=1),
                                           encoding='utf-8')
-    (out / 'data.js').write_text('window.AICO_DATA = ' + json.dumps({k: v for k, v in data.items()},
-                                 ensure_ascii=False) + ';\n', encoding='utf-8')
+    (out / 'data.js').write_text('window.AICO_DATA = ' + json.dumps(data, ensure_ascii=False, separators=(',', ':'))
+                                 + ';\n', encoding='utf-8')
+    if a.password:
+        write_encrypted(out / 'data.enc.js', data, a.password)
+        print('data.enc.js を暗号化して出力しました（公開してよいのはこのファイルだけです）')
+    else:
+        print('注意: --password を指定していないため data.enc.js は更新していません')
     for k, v in data.items():
-        print(f'{k:14s} {len(v):5d} 行')
+        n = len(v['rows']) if isinstance(v, dict) and 'rows' in v else len(v)
+        print(f'{k:14s} {n:5d} 行')
 
 
 if __name__ == '__main__':
