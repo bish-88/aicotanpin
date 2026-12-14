@@ -1,0 +1,542 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AICO単品 廃棄削減とチャンス商品</title>
+<!-- 共通スタイル（デザイントークン） -->
+<style>
+:root{
+  --cds-gap-xs:4px;--cds-gap-sm:8px;--cds-gap-md:12px;--cds-gap-lg:20px;--cds-gap-xl:32px;
+  --cds-pad-xs:6px;--cds-pad-lg:16px;--cds-radius:8px;
+  --cds-font-size-caption:12.5px;--cds-font-size-body:14px;--cds-font-size-heading:17px;--cds-font-size-title:28px;
+  --cds-font-weight-medium:600;
+  --font-anthropic-sans:system-ui,-apple-system,"Hiragino Sans","Hiragino Kaku Gothic ProN","Yu Gothic UI","Meiryo",sans-serif;
+  --font-anthropic-serif:"Hiragino Mincho ProN","Yu Mincho",Georgia,serif;
+  --color-bg:#faf9f5;--color-panel:#ffffff;--color-fg:#1f1e1d;--color-fg-muted:#6b6a66;--color-border-line:#e5e3dc;
+  --color-ok:#2f7d4f;--color-bad:#c0392b;
+  --cds-text-secondary:#6b6a66;--cds-surface-popover:#ffffff;--cds-border:#dcdad2;--cds-shadow-popover:0 4px 14px rgba(0,0,0,.12);
+  --cds-chart-grid:#ecebe6;--cds-chart-axis:#b9b7af;--cds-chart-muted:#cfd6dd;--cds-chart-status-critical:#c0392b;
+  --aico-c0:#2c6e9b;--aico-c1:#8db7d6;
+}
+@media (prefers-color-scheme: dark){
+  :root{--color-bg:#1d1c1a;--color-panel:#262523;--color-fg:#ecebe6;--color-fg-muted:#a3a19a;--color-border-line:#3a3936;
+    --cds-text-secondary:#a3a19a;--cds-surface-popover:#2e2d2a;--cds-border:#44433f;--cds-chart-grid:#34332f;--cds-chart-axis:#5c5a55;
+    --cds-chart-muted:#4a5560;--color-ok:#5fb67f;--color-bad:#e0675a;--cds-chart-status-critical:#e0675a;--aico-c0:#5fa3d3;--aico-c1:#2f5f80}
+}
+body{margin:0;background:var(--color-bg);color:var(--color-fg)}
+#dash-root{max-width:1280px;margin:0 auto;padding:24px 16px 48px}
+.ai-foot{color:var(--color-fg-muted);font-size:var(--cds-font-size-caption);line-height:1.6;margin-top:var(--cds-gap-lg)}
+</style>
+<!-- レポート本体のスタイル -->
+<style>
+.ai-wrap{display:flex;flex-direction:column;gap:var(--cds-gap-xl);font-family:var(--font-anthropic-sans)}
+.ai-title{font-family:var(--font-anthropic-serif);font-weight:400;font-size:var(--cds-font-size-title);margin:0}
+.ai-lede{font-size:var(--cds-font-size-heading);margin:var(--cds-gap-sm) 0 0;line-height:1.6}
+.ai-sub{color:var(--color-fg-muted);font-size:var(--cds-font-size-caption);margin:var(--cds-gap-xs) 0 0}
+.ai-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:var(--cds-gap-md)}
+.ai-card{background:var(--color-panel);border:1px solid var(--color-border-line);border-radius:var(--cds-radius);padding:var(--cds-pad-lg);min-width:0}
+.ai-tile-label{font-size:var(--cds-font-size-caption);color:var(--color-fg-muted)}
+.ai-big{font-family:var(--font-anthropic-serif);font-weight:400;font-size:var(--cds-font-size-title);font-variant-numeric:tabular-nums;margin-top:var(--cds-gap-xs)}
+.ai-delta{font-size:var(--cds-font-size-caption);margin-top:var(--cds-gap-xs)}
+.ai-good{color:var(--color-ok)} .ai-bad{color:var(--color-bad)}
+.ai-h2{font-size:var(--cds-font-size-heading);font-weight:var(--cds-font-weight-medium);margin:0 0 var(--cds-gap-xs)}
+.ai-note{color:var(--color-fg-muted);font-size:var(--cds-font-size-caption);margin:0 0 var(--cds-gap-md);line-height:1.6}
+.ai-tablebox{overflow-x:auto;max-height:560px;overflow-y:auto}
+.ai-table{border-collapse:collapse;width:100%;font-size:var(--cds-font-size-caption);font-variant-numeric:tabular-nums}
+.ai-table th,.ai-table td{padding:6px 8px;border-bottom:1px solid var(--color-border-line);text-align:left;white-space:nowrap}
+.ai-table th{position:sticky;top:0;background:var(--color-panel);font-weight:var(--cds-font-weight-medium);color:var(--color-fg-muted)}
+.ai-table td.n,.ai-table th.n{text-align:right}
+.ai-table td.act{font-weight:var(--cds-font-weight-medium)}
+.ai-table td.name{white-space:normal;min-width:180px}
+.ai-grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:var(--cds-gap-md)}
+.ai-chart{position:relative;min-height:240px}
+.ai-chart text{fill:var(--cds-text-secondary);font-size:var(--cds-font-size-caption)}
+.ai-tip{position:absolute;pointer-events:none;background:var(--cds-surface-popover);color:var(--color-fg);border:1px solid var(--cds-border);box-shadow:var(--cds-shadow-popover);border-radius:var(--cds-radius);padding:6px 8px;font-size:var(--cds-font-size-caption);white-space:nowrap;z-index:2}
+.ai-legend{display:flex;gap:var(--cds-gap-md);font-size:var(--cds-font-size-caption);color:var(--color-fg-muted);margin-bottom:var(--cds-gap-xs)}
+.ai-sw{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px;vertical-align:middle}
+.ai-more{font-size:var(--cds-font-size-caption);color:var(--color-fg-muted);margin-top:var(--cds-gap-xs)}
+.ai-tabs{display:flex;gap:var(--cds-gap-xs);flex-wrap:wrap;position:sticky;top:0;z-index:3;background:var(--color-bg);padding:var(--cds-pad-xs) 0}
+.ai-tab{font:inherit;font-size:var(--cds-font-size-caption);padding:6px 12px;border:1px solid var(--color-border-line);border-radius:999px;background:var(--color-panel);color:var(--color-fg);cursor:pointer}
+.ai-tab[aria-pressed="true"]{background:var(--color-fg);color:var(--color-bg);border-color:var(--color-fg)}
+.ai-stores{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:var(--cds-gap-md)}
+.ai-sc{cursor:pointer;display:flex;flex-direction:column;gap:var(--cds-gap-xs)}
+.ai-sc.on{outline:2px solid var(--color-fg)}
+.ai-sc h3{margin:0;font-size:var(--cds-font-size-body);font-weight:var(--cds-font-weight-medium)}
+.ai-sc .row{display:flex;justify-content:space-between;gap:var(--cds-gap-sm);font-size:var(--cds-font-size-caption);font-variant-numeric:tabular-nums}
+.ai-sc .lbl{color:var(--color-fg-muted)}
+.ai-sc .big{font-family:var(--font-anthropic-serif);font-size:var(--cds-font-size-heading)}
+.ai-sc ul{margin:0;padding-left:1.1em;font-size:var(--cds-font-size-caption);line-height:1.5}
+details.ai-def summary{cursor:pointer;color:var(--color-fg-muted);font-size:var(--cds-font-size-caption)}
+details.ai-def ul{font-size:var(--cds-font-size-caption);line-height:1.7;color:var(--color-fg-muted)}
+</style>
+<script src="https://cdn.jsdelivr.net/npm/d3@7/dist/d3.min.js"></script>
+<!-- 集計データ（scripts/build_report_data.py が生成） -->
+<script src="data/data.js"></script>
+<script>
+// Claudeアーティファクト版の描画APIを、単体HTMLで動くように最小限で再現したもの
+window.dash = (() => {
+  const RAW = window.AICO_DATA || {};
+  const calcs = {}, draws = {};
+  const data = (id) => {
+    if (calcs[id]) {
+      const ins = calcs[id].inputs.map(data);
+      if (ins.some((x) => x.status !== 'ok')) return {status: 'loading', data: null};
+      return {status: 'ok', data: calcs[id].fn(...ins.map((x) => x.data))};
+    }
+    if (id in RAW) return {status: 'ok', data: RAW[id]};
+    return {status: 'error', data: [], message: 'データが見つかりません: ' + id};
+  };
+  const run = (name) => document.querySelectorAll(`[data-draw="${name}"]`).forEach((el) => {
+    try { draws[name](el); } catch (e) { console.error('[draw ' + name + ']', e); }
+  });
+  const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+  let t;
+  window.addEventListener('resize', () => { clearTimeout(t); t = setTimeout(() => Object.keys(draws).forEach(run), 150); });
+  return {
+    data,
+    calc: (id, o) => { calcs[id] = o; },
+    draw: (name, fn) => { if (fn) draws[name] = fn; if (draws[name]) run(name); },
+    get colors() { return [css('--aico-c0'), css('--aico-c1')]; },
+  };
+})();
+</script>
+</head>
+<body>
+<div id="dash-root">
+<div class="ai-wrap">
+  <header id="top">
+    <h1 class="ai-title">AICO単品 廃棄削減とチャンス商品</h1>
+    <p class="ai-lede">12月の1日あたり廃棄高は、前半（12/1〜12/6）の <b data-draw="w1">—</b> から後半（12/7〜12/13）の <b data-draw="w2">—</b> へ <b data-draw="wchg">—</b>（11月後半は <b data-draw="w0">—</b>）。いちばん効くのは、午前中に売り切れているおにぎりセット・弁当・サンドの発注を1個増やすことです。</p>
+    <p class="ai-sub">対象：4店舗（豊中服部元町一丁目・吹田豊津中学校前・新御堂筋上新田・吹田青山台三丁目）。朝日町は今回のCSVに含まれていないため未集計／ 2026/11/16〜11/30（15日）、12/1〜12/6（6日）、12/7〜12/13（7日）の単品データ。商品リストの判定は28日分の合計です</p>
+  </header>
+
+  <section class="ai-tiles" id="kpis">
+    <div class="ai-card" id="kpi-waste">
+      <div class="ai-tile-label">1日あたり廃棄高（12/7〜12/13）</div>
+      <div class="ai-big" data-draw="w2b">—</div>
+      <div class="ai-delta">12/1〜12/6比 <span data-draw="wchg2">—</span></div>
+    </div>
+    <div class="ai-card" id="kpi-reduce">
+      <div class="ai-tile-label">発注を減らす候補の廃棄高（28日）</div>
+      <div class="ai-big" data-draw="redsum">—</div>
+      <div class="ai-delta"><span data-draw="redcnt">—</span> 件（店舗×単品）</div>
+    </div>
+    <div class="ai-card" id="kpi-chance">
+      <div class="ai-tile-label">チャンス商品の取り逃し推定（28日・上限）</div>
+      <div class="ai-big" data-draw="chsum">—</div>
+      <div class="ai-delta"><span data-draw="chcnt">—</span> 件（店舗×単品）、1日+1個で取れる売上の目安</div>
+    </div>
+  </section>
+
+  <section id="stores">
+    <h2 class="ai-h2">店舗別サマリー</h2>
+    <p class="ai-note">カードを押すか、下の店舗タブを選ぶと、その店舗の表と曜日グラフだけに切り替わります。</p>
+    <div class="ai-stores" data-draw="storecards"></div>
+  </section>
+
+  <nav class="ai-tabs" id="filter" aria-label="店舗">
+    <button type="button" class="ai-tab" data-store="" aria-pressed="true">全店舗</button>
+    <button type="button" class="ai-tab" data-store="豊中服部元町一丁目" aria-pressed="false">元町</button>
+    <button type="button" class="ai-tab" data-store="吹田豊津中学校前" aria-pressed="false">豊津中</button>
+    <button type="button" class="ai-tab" data-store="新御堂筋上新田" aria-pressed="false">上新田</button>
+    <button type="button" class="ai-tab" data-store="吹田青山台三丁目" aria-pressed="false">青山台</button>
+  </nav>
+
+  <section class="ai-card" id="category">
+    <h2 class="ai-h2">カテゴリ別レポート（<span data-draw="catlabel">—</span>）</h2>
+    <p class="ai-note">指定の20カテゴリ順です。販売率＝販売数÷（販売数＋廃棄数）、廃棄率＝廃棄数÷（販売数＋廃棄数）で、元データの販売率・廃棄率と同じ定義です。廃棄率8%以上は赤字。前週比・前週差は12/7〜13と12/1〜6の比較です（どの期間タブでも同じ値）。店舗は上のタブで切り替えます。</p>
+    <div class="ai-tabs" style="position:static" id="cat-period" aria-label="期間">
+      <button type="button" class="ai-tab ai-ptab" data-period="28日計" aria-pressed="true">28日計</button>
+      <button type="button" class="ai-tab ai-ptab" data-period="11/16-11/30" aria-pressed="false">11/16〜11/30</button>
+      <button type="button" class="ai-tab ai-ptab" data-period="12/1-12/6" aria-pressed="false">12/1〜12/6</button>
+      <button type="button" class="ai-tab ai-ptab" data-period="12/7-12/13" aria-pressed="false">12/7〜12/13</button>
+    </div>
+    <div class="ai-tablebox">
+      <table class="ai-table">
+        <thead><tr>
+          <th>カテゴリ</th><th class="n">販売高</th><th class="n">1日販売高</th>
+          <th class="n">販売数</th><th class="n">販売率%</th><th class="n">廃棄率%</th>
+          <th class="n">廃棄数</th><th class="n">廃棄高</th><th class="n">粗利率%</th>
+          <th class="n">販売高 前週比%</th><th class="n">廃棄率 前週差pt</th>
+        </tr></thead>
+        <tbody data-draw="cattb"></tbody>
+      </table>
+    </div>
+    <h3 class="ai-h2" style="margin-top:var(--cds-gap-lg)">店舗比較：廃棄率%（<span data-draw="catplabel">—</span>）</h3>
+    <div class="ai-tablebox">
+      <table class="ai-table">
+        <thead><tr><th>カテゴリ</th><th class="n">4店合計</th><th class="n">元町</th><th class="n">豊津中</th><th class="n">上新田</th><th class="n">青山台</th></tr></thead>
+        <tbody data-draw="catcmp"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="ai-card" id="chance">
+    <h2 class="ai-h2">チャンス商品：発注を増やす</h2>
+    <p class="ai-note">17時より前に品切れした日が発注日の半分以上あり、廃棄率は6%以下の単品です。「品切時刻（中央）」が昼前なら、昼ピークを丸ごと取り逃しています。まず推奨どおり1日+1個にして、2週間後に廃棄が出ていないか確認してください。取り逃し推定＝早い品切れの日数×1個×単価。</p>
+    <div class="ai-tablebox">
+      <table class="ai-table">
+        <thead><tr>
+          <th>店舗</th><th>商品名</th><th>カテゴリ</th>
+          <th class="n">17時前品切（日）</th><th class="n">発注日数</th><th>品切時刻（中央）</th>
+          <th class="n">12/1〜6 17時前品切</th><th class="n">12/7〜13 17時前品切</th><th class="n">廃棄数</th><th class="n">1日平均仕入</th>
+          <th class="n">取り逃し推定</th><th>推奨アクション</th>
+        </tr></thead>
+        <tbody data-draw="chancetb"></tbody>
+      </table>
+    </div>
+    <div class="ai-more" data-draw="chancemore">—</div>
+  </section>
+
+  <section class="ai-card" id="chain">
+    <h2 class="ai-h2">3店舗以上で同じように売り切れている商品</h2>
+    <p class="ai-note">複数店で同じ傾向なので、店舗の偶然ではなく商品の実力です。全店で一斉に+1個を検討できます。</p>
+    <div class="ai-tablebox">
+      <table class="ai-table">
+        <thead><tr>
+          <th>商品名</th><th>カテゴリ</th><th class="n">店舗数</th>
+          <th class="n">17時前品切（延べ日）</th><th class="n">取り逃し推定</th><th>店舗</th>
+        </tr></thead>
+        <tbody data-draw="chaintb"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="ai-card" id="reduce">
+    <h2 class="ai-h2">廃棄を減らす：発注を減らす単品</h2>
+    <p class="ai-note">廃棄率12%以上・廃棄高1,000円以上で、早い品切れはほとんど無い単品です。「盛りすぎ！」などの期間限定品は12月の廃棄が0なら販促終了済みなので、次回の販促時の初回発注を控えめにしてください。「12/7〜13 廃棄」が残っている単品は今も続いているので、そこから先に手を付けてください。</p>
+    <div class="ai-tablebox">
+      <table class="ai-table">
+        <thead><tr>
+          <th>店舗</th><th>商品名</th><th>カテゴリ</th>
+          <th class="n">廃棄数</th><th class="n">廃棄率%</th><th class="n">廃棄高</th>
+          <th class="n">12/1〜6 廃棄</th><th class="n">12/7〜13 廃棄</th><th class="n">1日平均仕入</th><th>廃棄が多い曜日</th>
+          <th>推奨アクション</th>
+        </tr></thead>
+        <tbody data-draw="wastetb"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="ai-card" id="mixed">
+    <h2 class="ai-h2">曜日で振り分ける単品（廃棄も品切れも多い）</h2>
+    <p class="ai-note">廃棄が出る日と、早く売り切れる日が両方ある単品です。総量は減らさず、廃棄が多い曜日を−1、品切れが多い曜日を+1に振り替えてください。</p>
+    <div class="ai-tablebox">
+      <table class="ai-table">
+        <thead><tr>
+          <th>店舗</th><th>商品名</th><th class="n">廃棄数</th><th class="n">廃棄率%</th>
+          <th class="n">廃棄高</th><th class="n">17時前品切（日）</th><th>廃棄が多い曜日</th>
+          <th>品切が多い曜日</th><th>推奨アクション</th>
+        </tr></thead>
+        <tbody data-draw="mixedtb"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <div class="ai-grid2">
+    <section class="ai-card" id="dow-chart">
+      <h2 class="ai-h2">曜日別の1日あたり廃棄高（<span data-draw="dowlabel">—</span>）</h2>
+      <p class="ai-note">各曜日4日分の平均で、平均より多い曜日を濃い色にしています。4店合計では月・日が特に多く（販売比5〜6%）、金・木が続きます。濃い色の曜日の発注から絞るのが安全です。</p>
+      <div class="ai-chart" data-draw="dowchart"></div>
+    </section>
+    <section class="ai-card" id="store-chart">
+      <h2 class="ai-h2">店舗別の1日あたり廃棄高</h2>
+      <div class="ai-legend"><span><i class="ai-sw" style="background:var(--cds-chart-muted)"></i>11/16〜11/30</span><span><i class="ai-sw" data-draw="sw1"></i>12/1〜12/6</span><span><i class="ai-sw" data-draw="sw2"></i>12/7〜12/13</span></div>
+      <div class="ai-chart" data-draw="storechart"></div>
+    </section>
+  </div>
+
+  <section class="ai-card" id="class-chart">
+    <h2 class="ai-h2">カテゴリ別の廃棄高（28日・上位12、元データのCLASS名）</h2>
+    <p class="ai-note">金額ではおにぎりが最大、販売に対する比率ではチルド弁当（17%）・寿司（11%）・弁当（8%）が高めです（赤は販売比8%以上）。</p>
+    <div class="ai-chart" data-draw="classchart"></div>
+  </section>
+
+  <details class="ai-def" id="defs">
+    <summary>判定ルールと注意点</summary>
+    <ul>
+      <li>店舗×単品で、28日のうち発注した日が7日以上のものを対象にしています。</li>
+      <li>単品リストの廃棄率＝廃棄数÷仕入数。「17時前品切」＝品切時刻が17:00より前で、その日に販売があった日。</li>
+      <li>チャンス商品：17時前品切が発注日の50%以上、かつ廃棄率6%以下。取り逃し推定は「早い品切れの日に、あと1個売れた」と仮定した上限の目安です。</li>
+      <li>発注を減らす単品：廃棄率12%以上・廃棄高1,000円以上・17時前品切が発注日の30%未満。</li>
+      <li>曜日で振り分ける単品：廃棄の条件は同じで、17時前品切が発注日の30%以上。</li>
+      <li>曜日の傾向は各曜日4日分なので、目安として使ってください。天気コードは意味が不明のため使っていません。</li>
+      <li>詳しい定義はリポジトリの docs/指標定義.md を参照してください。</li>
+    </ul>
+  </details>
+</div>
+<p class="ai-foot">データ：report/data/（scripts/build_report_data.py で元CSVから再生成できます）。グラフ描画に d3（CDN）を使うため、表示にはインターネット接続が必要です。</p>
+</div>
+
+<script>
+const yen = (v) => v == null || isNaN(v) ? '—' : '¥' + Math.round(+v).toLocaleString('ja-JP');
+const num = (v, d = 0) => v == null || isNaN(v) ? '—' : (+v).toLocaleString('ja-JP', {minimumFractionDigits: d, maximumFractionDigits: d});
+window.aiYen = yen; window.aiNum = num;
+
+dash.calc('waste_change', {inputs: ['period_total'], fn: (period_total) => {
+  const a = period_total.find((r) => r['期間'] === '12/1-12/6'), b = period_total.find((r) => r['期間'] === '12/7-12/13');
+  return a && b ? Math.round((b['1日廃棄高'] / a['1日廃棄高'] - 1) * 1000) / 10 : null;
+}});
+dash.calc('waste_sum', {inputs: ['waste_items'], fn: (w) => d3.sum(w, (r) => +r['廃棄高'])});
+dash.calc('waste_count', {inputs: ['waste_items'], fn: (w) => w.length});
+dash.calc('chance_sum', {inputs: ['chance_items'], fn: (c) => Math.round(d3.sum(c, (r) => +r['機会売上']))});
+dash.calc('chance_count', {inputs: ['chance_items'], fn: (c) => c.length});
+
+const simple = (name, src, fmt, pick) => dash.draw(name, (el) => {
+  const s = dash.data(src);
+  if (s.status !== 'ok' || s.data == null) { el.textContent = '—'; return; }
+  el.textContent = fmt(pick ? pick(s.data) : s.data);
+});
+const byP = (p) => (rows) => (rows.find((r) => r['期間'] === p) || {})['1日廃棄高'];
+simple('w0', 'period_total', yen, byP('11/16-11/30'));
+simple('w1', 'period_total', yen, byP('12/1-12/6'));
+simple('w2', 'period_total', yen, byP('12/7-12/13'));
+simple('w2b', 'period_total', yen, byP('12/7-12/13'));
+const pct = (v) => v == null ? '—' : (v > 0 ? '+' : '−') + Math.abs(v).toFixed(1) + '%';
+simple('wchg', 'waste_change', (v) => v == null ? '—' : (v < 0 ? Math.abs(v).toFixed(1) + '%減りました' : v.toFixed(1) + '%増えました'));
+dash.draw('wchg2', (el) => {
+  const s = dash.data('waste_change');
+  if (s.status !== 'ok' || s.data == null) { el.textContent = '—'; el.className = ''; return; }
+  el.textContent = pct(s.data); el.className = s.data > 0 ? 'ai-bad' : 'ai-good';
+});
+simple('redsum', 'waste_sum', yen);
+simple('redcnt', 'waste_count', (v) => num(v));
+simple('chsum', 'chance_sum', yen);
+simple('chcnt', 'chance_count', (v) => num(v));
+dash.draw('sw2', (el) => { el.style.background = dash.colors[0]; });
+dash.draw('sw1', (el) => { el.style.background = dash.colors[1]; });
+
+dash.calc('store_summary', {inputs: ['store_period', 'chance_items', 'waste_items', 'mixed_items', 'store_dow'],
+  fn: (store_period, chance_items, waste_items, mixed_items, store_dow) => {
+    const stores = ['豊中服部元町一丁目', '吹田豊津中学校前', '新御堂筋上新田', '吹田青山台三丁目'];
+    return stores.map((st) => {
+      const p = (k) => (store_period.find((r) => r['店舗名'] === st && r['期間'] === k) || {})['1日廃棄高'];
+      const z = p('11/16-11/30'), a = p('12/1-12/6'), b = p('12/7-12/13');
+      const ch = chance_items.filter((r) => r['店舗名'] === st), wa = waste_items.filter((r) => r['店舗名'] === st);
+      const dw = store_dow.filter((r) => r['店舗名'] === st).sort((x, y) => y['1日廃棄高'] - x['1日廃棄高']);
+      return {
+        '店舗名': st, '11月後半1日廃棄高': z ?? null, '12/1-6 1日廃棄高': a ?? null, '12/7-13 1日廃棄高': b ?? null,
+        '変化率': a && b ? Math.round((b / a - 1) * 1000) / 10 : null,
+        'チャンス件数': ch.length, '取り逃し推定': Math.round(d3.sum(ch, (r) => +r['機会売上'])),
+        '減らす件数': wa.length, '減らす廃棄高': d3.sum(wa, (r) => +r['廃棄高']),
+        '振り分け件数': mixed_items.filter((r) => r['店舗名'] === st).length,
+        '廃棄が多い曜日': dw.slice(0, 2).map((r) => r['曜日']).join('・'),
+        'チャンス上位': ch.slice(0, 3).map((r) => r['商品名']).join(' / '),
+        '減らす上位': wa.slice(0, 3).map((r) => r['商品名']).join(' / '),
+      };
+    });
+  }});
+</script>
+
+<script>
+window.aiStore = '';
+window.aiSetStore = (st) => {
+  window.aiStore = st || '';
+  document.querySelectorAll('.ai-tab[data-store]').forEach((b) => b.setAttribute('aria-pressed', String((b.dataset.store || '') === window.aiStore)));
+  document.querySelectorAll('.ai-sc').forEach((c) => c.classList.toggle('on', c.dataset.store === window.aiStore));
+  ['chancetb', 'chancemore', 'wastetb', 'mixedtb', 'dowchart', 'dowlabel', 'cattb', 'catlabel'].forEach((n) => dash.draw(n));
+};
+document.querySelectorAll('.ai-tab[data-store]').forEach((b) => b.addEventListener('click', () => aiSetStore(b.dataset.store)));
+window.aiCatPeriod = '28日計';
+document.querySelectorAll('.ai-ptab').forEach((b) => b.addEventListener('click', () => {
+  window.aiCatPeriod = b.dataset.period;
+  document.querySelectorAll('.ai-ptab').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+  ['cattb', 'catlabel', 'catcmp', 'catplabel'].forEach((n) => dash.draw(n));
+}));
+const PLABEL = {'28日計': '11/16〜12/13 28日計', '11/16-11/30': '11/16〜11/30', '12/1-12/6': '12/1〜12/6', '12/7-12/13': '12/7〜12/13'};
+dash.draw('catlabel', (el) => { el.textContent = `${window.aiStore || '4店合計'}・${PLABEL[window.aiCatPeriod]}`; });
+dash.draw('catplabel', (el) => { el.textContent = PLABEL[window.aiCatPeriod]; });
+const fmtSigned = (v, unit) => v == null ? '—' : (v > 0 ? '+' : v < 0 ? '−' : '±') + Math.abs(v).toFixed(1) + unit;
+const errRow = (tb, n) => { const td = tb.insertRow().insertCell(); td.colSpan = n; td.textContent = 'データを読み込めませんでした（data/data.js を確認してください）'; };
+dash.draw('cattb', (tb) => {
+  const s = dash.data('cat_store');
+  tb.replaceChildren();
+  if (s.status !== 'ok') return errRow(tb, 11);
+  const st = window.aiStore || '4店合計', p = window.aiCatPeriod;
+  const rows = s.data.filter((r) => r['店舗名'] === st && r['期間'] === p).sort((a, b) => a['並び順'] - b['並び順']);
+  for (const r of rows) {
+    const tr = tb.insertRow();
+    const cell = (text, cls) => { const td = tr.insertCell(); td.textContent = text; if (cls) td.className = cls; return td; };
+    cell(r['カテゴリ']);
+    cell(aiYen(r['販売高']), 'n'); cell(aiYen(r['1日販売高']), 'n'); cell(aiNum(r['販売数']), 'n');
+    cell(r['販売率'] == null ? '—' : r['販売率'].toFixed(1), 'n');
+    const w = cell(r['廃棄率'] == null ? '—' : r['廃棄率'].toFixed(1), 'n'); if (r['廃棄率'] >= 8) w.classList.add('ai-bad');
+    cell(aiNum(r['廃棄数']), 'n'); cell(aiYen(r['廃棄高']), 'n');
+    cell(r['粗利率'] == null ? '—' : r['粗利率'].toFixed(1), 'n');
+    const g = cell(fmtSigned(r['販売高前週比'], '%'), 'n'); if (r['販売高前週比'] != null) g.classList.add(r['販売高前週比'] >= 0 ? 'ai-good' : 'ai-bad');
+    const d = cell(fmtSigned(r['廃棄率前週差'], 'pt'), 'n'); if (r['廃棄率前週差'] != null && r['廃棄率前週差'] !== 0) d.classList.add(r['廃棄率前週差'] > 0 ? 'ai-bad' : 'ai-good');
+  }
+});
+dash.draw('catcmp', (tb) => {
+  const s = dash.data('cat_store');
+  tb.replaceChildren();
+  if (s.status !== 'ok') return errRow(tb, 6);
+  const p = window.aiCatPeriod, cols = ['4店合計', '豊中服部元町一丁目', '吹田豊津中学校前', '新御堂筋上新田', '吹田青山台三丁目'];
+  const by = new Map(s.data.filter((r) => r['期間'] === p).map((r) => [r['店舗名'] + '|' + r['カテゴリ'], r]));
+  const cats = [...new Set(s.data.filter((r) => r['期間'] === p).sort((a, b) => a['並び順'] - b['並び順']).map((r) => r['カテゴリ']))];
+  for (const c of cats) {
+    const tr = tb.insertRow(); const h = tr.insertCell(); h.textContent = c;
+    for (const st of cols) {
+      const r = by.get(st + '|' + c), td = tr.insertCell(); td.className = 'n';
+      td.textContent = r && r['廃棄率'] != null ? r['廃棄率'].toFixed(1) : '—';
+      if (r && r['廃棄率'] >= 8) td.classList.add('ai-bad');
+    }
+  }
+});
+dash.draw('dowlabel', (el) => { el.textContent = window.aiStore || '4店合計'; });
+dash.draw('storecards', (box) => {
+  const s = dash.data('store_summary');
+  box.replaceChildren();
+  if (s.status !== 'ok' || !s.data) { box.textContent = 'データを読み込めませんでした'; return; }
+  const short = {'豊中服部元町一丁目': '元町', '吹田豊津中学校前': '豊津中', '新御堂筋上新田': '上新田', '吹田青山台三丁目': '青山台'};
+  for (const r of s.data) {
+    const st = r['店舗名'];
+    const card = document.createElement('div');
+    card.className = 'ai-card ai-sc' + (window.aiStore === st ? ' on' : '');
+    card.dataset.store = st; card.tabIndex = 0; card.setAttribute('role', 'button');
+    card.addEventListener('click', () => aiSetStore(window.aiStore === st ? '' : st));
+    card.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); card.click(); } });
+    const h = document.createElement('h3'); h.textContent = `${short[st] || st}（${st}）`; card.appendChild(h);
+    const val = (text, cls) => { const sp = document.createElement('span'); sp.textContent = text; if (cls) sp.className = cls; return sp; };
+    const row = (label, ...nodes) => { const d = document.createElement('div'); d.className = 'row'; const l = document.createElement('span'); l.className = 'lbl'; l.textContent = label; const v = document.createElement('span'); nodes.forEach((n) => v.append(n)); d.append(l, v); card.appendChild(d); };
+    const chg = r['変化率'];
+    row('1日廃棄高 12/1〜6 → 12/7〜13', val(aiYen(r['12/1-6 1日廃棄高'])), ' → ', val(aiYen(r['12/7-13 1日廃棄高']), 'big'));
+    row('参考：11月後半', val(aiYen(r['11月後半1日廃棄高'])));
+    row('変化（12/1〜6比）', val(chg == null ? '—' : (chg > 0 ? '+' : '−') + Math.abs(chg).toFixed(1) + '%', chg > 0 ? 'ai-bad' : 'ai-good'));
+    row('チャンス商品', val(aiNum(r['チャンス件数']) + '件'), '（', val(aiYen(r['取り逃し推定'])), '）');
+    row('発注を減らす単品', val(aiNum(r['減らす件数']) + '件'), '（廃棄 ', val(aiYen(r['減らす廃棄高'])), '）');
+    row('曜日で振り分ける単品', val(aiNum(r['振り分け件数']) + '件'));
+    row('廃棄が多い曜日', val(r['廃棄が多い曜日'] || '—'));
+    const list = (label, field) => {
+      const lab = document.createElement('div'); lab.className = 'lbl'; lab.style.fontSize = 'var(--cds-font-size-caption)'; lab.textContent = label; card.appendChild(lab);
+      const ul = document.createElement('ul');
+      (r[field] ? r[field].split(' / ') : ['—']).forEach((n) => { const li = document.createElement('li'); li.textContent = n; ul.appendChild(li); });
+      card.appendChild(ul);
+    };
+    list('増やす候補（上位3）', 'チャンス上位');
+    list('減らす候補（上位3）', '減らす上位');
+    box.appendChild(card);
+  }
+});
+function fillTable(tb, src, cols, limit) {
+  const s = dash.data(src);
+  tb.replaceChildren();
+  if (s.status !== 'ok') return errRow(tb, cols.length);
+  let rows = s.data;
+  if (window.aiStore && rows.length && '店舗名' in rows[0]) rows = rows.filter((r) => r['店舗名'] === window.aiStore);
+  if (limit) rows = rows.slice(0, limit);
+  if (!rows.length) { const td = tb.insertRow().insertCell(); td.colSpan = cols.length; td.textContent = '該当する単品はありません'; return; }
+  for (const r of rows) {
+    const tr = tb.insertRow();
+    for (const [k, f, cls] of cols) {
+      const td = tr.insertCell();
+      if (cls) td.className = cls;
+      td.textContent = f ? f(r[k]) : (r[k] ?? '');
+    }
+  }
+}
+const N = (v) => aiNum(v), N1 = (v) => aiNum(v, 1), Y = (v) => aiYen(v);
+const CH_LIMIT = 60;
+dash.draw('chancetb', (tb) => fillTable(tb, 'chance_items', [
+  ['店舗名'], ['商品名', null, 'name'], ['カテゴリ'], ['早期品切日', N, 'n'], ['発注日数', N, 'n'], ['品切時刻中央'],
+  ['12/1-6早期品切', N, 'n'], ['12/7-13早期品切', N, 'n'], ['廃棄', N, 'n'], ['1日平均仕入', N1, 'n'], ['機会売上', Y, 'n'], ['推奨アクション', null, 'act']], CH_LIMIT));
+dash.draw('chancemore', (el) => {
+  const s = dash.data('chance_items');
+  if (s.status !== 'ok') { el.textContent = '—'; return; }
+  const n = s.data.filter((r) => !window.aiStore || r['店舗名'] === window.aiStore).length;
+  el.textContent = n > CH_LIMIT ? `取り逃し推定の大きい順に上位${CH_LIMIT}件を表示（全${n}件。全件は data/chance_items.json または Power BI用データの「商品判定」シートにあります）` : `全${n}件`;
+});
+dash.draw('chaintb', (tb) => fillTable(tb, 'chain_chance', [
+  ['商品名', null, 'name'], ['カテゴリ'], ['店舗数', N, 'n'], ['早期品切日', N, 'n'], ['機会売上', Y, 'n'], ['店舗']]));
+dash.draw('wastetb', (tb) => fillTable(tb, 'waste_items', [
+  ['店舗名'], ['商品名', null, 'name'], ['カテゴリ'], ['廃棄', N, 'n'], ['廃棄率', N1, 'n'], ['廃棄高', Y, 'n'],
+  ['12/1-6廃棄', N, 'n'], ['12/7-13廃棄', N, 'n'], ['1日平均仕入', N1, 'n'], ['廃棄が多い曜日'], ['推奨アクション', null, 'act']]));
+dash.draw('mixedtb', (tb) => fillTable(tb, 'mixed_items', [
+  ['店舗名'], ['商品名', null, 'name'], ['廃棄', N, 'n'], ['廃棄率', N1, 'n'], ['廃棄高', Y, 'n'], ['早期品切日', N, 'n'],
+  ['廃棄が多い曜日'], ['品切が多い曜日'], ['推奨アクション', null, 'act']]));
+</script>
+
+<script>
+function tipFor(box) {
+  let t = box.querySelector('.ai-tip');
+  if (!t) { t = document.createElement('div'); t.className = 'ai-tip'; t.hidden = true; box.appendChild(t); }
+  return t;
+}
+function showTip(box, ev, text) {
+  const t = tipFor(box); t.hidden = false; t.textContent = text;
+  const b = box.getBoundingClientRect();
+  let x = ev.clientX - b.left + 12, y = ev.clientY - b.top - 28;
+  if (x + t.offsetWidth > b.width) x = ev.clientX - b.left - t.offsetWidth - 12;
+  t.style.left = Math.max(0, x) + 'px'; t.style.top = Math.max(0, y) + 'px';
+}
+function failed(el) { el.replaceChildren(); const p = document.createElement('p'); p.className = 'ai-note'; p.textContent = 'データを読み込めませんでした'; el.appendChild(p); }
+const gridStyle = (g) => { g.select('.domain').remove(); g.selectAll('line').style('stroke', 'var(--cds-chart-grid)'); };
+// 縦棒（曜日）
+dash.draw('dowchart', (el) => {
+  const st = window.aiStore, s = dash.data(st ? 'store_dow' : 'dow'); if (s.status !== 'ok') return failed(el);
+  el.replaceChildren();
+  const ORDER = '月火水木金土日';
+  const rows = (st ? s.data.filter((r) => r['店舗名'] === st) : s.data.slice()).sort((a, b) => ORDER.indexOf(a['曜日']) - ORDER.indexOf(b['曜日']));
+  const W = Math.max(280, el.clientWidth), H = 240, m = {t: 20, r: 8, b: 24, l: 56};
+  const x = d3.scaleBand(rows.map((r) => r['曜日']), [m.l, W - m.r]).padding(0.25);
+  const y = d3.scaleLinear([0, d3.max(rows, (r) => +r['1日廃棄高']) * 1.1], [H - m.b, m.t]).nice();
+  const svg = d3.select(el).append('svg').attr('width', W).attr('height', H).attr('role', 'img').attr('aria-label', '曜日別の1日あたり廃棄高の棒グラフ');
+  svg.append('g').attr('transform', `translate(${m.l},0)`).call(d3.axisLeft(y).ticks(4).tickFormat((v) => '¥' + d3.format(',')(v)).tickSize(-(W - m.l - m.r))).call(gridStyle);
+  svg.append('g').attr('transform', `translate(0,${H - m.b})`).call(d3.axisBottom(x).tickSize(0)).call((g) => g.select('.domain').style('stroke', 'var(--cds-chart-axis)'));
+  const avg = d3.mean(rows, (r) => +r['1日廃棄高']);
+  svg.selectAll('rect.b').data(rows).join('rect').attr('class', 'b').attr('x', (r) => x(r['曜日'])).attr('width', x.bandwidth())
+    .attr('y', (r) => y(+r['1日廃棄高'])).attr('height', (r) => y(0) - y(+r['1日廃棄高'])).attr('rx', 2)
+    .style('fill', (r) => +r['1日廃棄高'] > avg ? dash.colors[0] : 'var(--cds-chart-muted)')
+    .on('pointermove', (ev, r) => showTip(el, ev, `${r['曜日']}曜 1日廃棄高 ${aiYen(r['1日廃棄高'])}（販売比 ${r['廃棄高率']}%）`))
+    .on('pointerleave', () => { tipFor(el).hidden = true; });
+  svg.selectAll('text.v').data(rows).join('text').attr('class', 'v').attr('text-anchor', 'middle')
+    .attr('x', (r) => x(r['曜日']) + x.bandwidth() / 2).attr('y', (r) => y(+r['1日廃棄高']) - 4).text((r) => (Math.round(r['1日廃棄高'] / 100) / 10) + '千');
+});
+// 店舗×期間 横棒
+dash.draw('storechart', (el) => {
+  const s = dash.data('store_period'); if (s.status !== 'ok') return failed(el);
+  el.replaceChildren();
+  const rows = s.data, stores = [...new Set(rows.map((r) => r['店舗名']))], P = ['11/16-11/30', '12/1-12/6', '12/7-12/13'];
+  const PC = {'11/16-11/30': 'var(--cds-chart-muted)', '12/1-12/6': dash.colors[1], '12/7-12/13': dash.colors[0]};
+  const W = Math.max(280, el.clientWidth), H = stores.length * 62 + 30;
+  const svg = d3.select(el).append('svg').attr('width', W).attr('height', H).attr('role', 'img').attr('aria-label', '店舗別1日あたり廃棄高の3期間比較');
+  const probe = svg.append('g'); let lw = 0;
+  stores.forEach((st) => { const t = probe.append('text').text(st); lw = Math.max(lw, t.node().getComputedTextLength()); }); probe.remove();
+  const m = {t: 4, r: 52, b: 22, l: lw + 10};
+  const y = d3.scaleBand(stores, [m.t, H - m.b]).padding(0.2), yi = d3.scaleBand(P, [0, y.bandwidth()]).padding(0.08);
+  const x = d3.scaleLinear([0, d3.max(rows, (r) => +r['1日廃棄高'])], [m.l, W - m.r]).nice();
+  svg.append('g').attr('transform', `translate(0,${H - m.b})`).call(d3.axisBottom(x).ticks(Math.max(2, Math.floor((W - m.l) / 90))).tickFormat((v) => '¥' + d3.format(',')(v)).tickSize(-(H - m.b - m.t))).call(gridStyle);
+  svg.append('g').attr('transform', `translate(${m.l},0)`).call(d3.axisLeft(y).tickSize(0)).call((g) => g.select('.domain').style('stroke', 'var(--cds-chart-axis)'));
+  svg.selectAll('rect.b').data(rows).join('rect').attr('class', 'b').attr('x', m.l).attr('y', (r) => y(r['店舗名']) + yi(r['期間']))
+    .attr('height', yi.bandwidth()).attr('width', (r) => x(+r['1日廃棄高']) - m.l).attr('rx', 2)
+    .style('fill', (r) => PC[r['期間']])
+    .on('pointermove', (ev, r) => showTip(el, ev, `${r['店舗名']} ${r['期間']}：${aiYen(r['1日廃棄高'])}/日（販売比 ${r['廃棄高率']}%）`))
+    .on('pointerleave', () => { tipFor(el).hidden = true; });
+  svg.selectAll('text.v').data(rows).join('text').attr('class', 'v').attr('x', (r) => x(+r['1日廃棄高']) + 4)
+    .attr('y', (r) => y(r['店舗名']) + yi(r['期間']) + yi.bandwidth() / 2 + 4).text((r) => (Math.round(r['1日廃棄高'] / 100) / 10) + '千');
+});
+// カテゴリ横棒
+dash.draw('classchart', (el) => {
+  const s = dash.data('class_waste'); if (s.status !== 'ok') return failed(el);
+  el.replaceChildren();
+  const rows = s.data.slice(0, 12), W = Math.max(280, el.clientWidth), H = rows.length * 26 + 30;
+  const svg = d3.select(el).append('svg').attr('width', W).attr('height', H).attr('role', 'img').attr('aria-label', 'カテゴリ別廃棄高の横棒グラフ');
+  const probe = svg.append('g'); let lw = 0;
+  rows.forEach((r) => { const t = probe.append('text').text(r['カテゴリ']); lw = Math.max(lw, t.node().getComputedTextLength()); }); probe.remove();
+  const m = {t: 4, r: 110, b: 22, l: lw + 10};
+  const y = d3.scaleBand(rows.map((r) => r['カテゴリ']), [m.t, H - m.b]).padding(0.2);
+  const x = d3.scaleLinear([0, d3.max(rows, (r) => +r['廃棄高'])], [m.l, W - m.r]).nice();
+  svg.append('g').attr('transform', `translate(0,${H - m.b})`).call(d3.axisBottom(x).ticks(Math.max(2, Math.floor((W - m.l) / 90))).tickFormat((v) => '¥' + d3.format(',')(v)).tickSize(-(H - m.b - m.t))).call(gridStyle);
+  svg.append('g').attr('transform', `translate(${m.l},0)`).call(d3.axisLeft(y).tickSize(0)).call((g) => g.select('.domain').style('stroke', 'var(--cds-chart-axis)'));
+  svg.selectAll('rect.b').data(rows).join('rect').attr('class', 'b').attr('x', m.l).attr('y', (r) => y(r['カテゴリ']))
+    .attr('height', y.bandwidth()).attr('width', (r) => x(+r['廃棄高']) - m.l).attr('rx', 2)
+    .style('fill', (r) => +r['廃棄高率'] >= 8 ? 'var(--cds-chart-status-critical)' : dash.colors[0])
+    .on('pointermove', (ev, r) => showTip(el, ev, `${r['カテゴリ']}：廃棄高 ${aiYen(r['廃棄高'])}（販売比 ${r['廃棄高率']}%）`))
+    .on('pointerleave', () => { tipFor(el).hidden = true; });
+  svg.selectAll('text.v').data(rows).join('text').attr('class', 'v').attr('x', (r) => x(+r['廃棄高']) + 4)
+    .attr('y', (r) => y(r['カテゴリ']) + y.bandwidth() / 2 + 4).text((r) => `${aiYen(r['廃棄高'])}（${r['廃棄高率']}%）`);
+});
+</script>
+</body>
+</html>
