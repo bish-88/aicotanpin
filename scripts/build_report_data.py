@@ -34,6 +34,7 @@ WASTE_RATE = 0.12             # 減らす／振り分け：廃棄率12%以上
 WASTE_YEN = 1000              # 減らす／振り分け：廃棄高1,000円以上
 WASTE_EARLY_RATE = 0.3        # 減らす：17時前品切30%未満、振り分け：30%以上
 CHAIN_MIN_STORES = 3          # 全店共通チャンス：3店舗以上
+LUNCH_PEAK_MIN = 12 * 60      # 「昼ピーク前の品切れ」とみなす時刻（12:00より前）
 
 # 元データのCLASS名 → レポートの20カテゴリ（指定順）
 CLASS_MAP = {
@@ -129,7 +130,58 @@ def build(d, input_label):
     # 店舗×単品の判定
     W, M, C, cc = judge_items(d)
     out['waste_items'], out['mixed_items'], out['chance_items'], out['chain_chance'] = W, M, C, cc
+
+    # 画面側で判定基準を変えて再判定するための明細（店舗×単品の合計・期間別・曜日別）
+    out['items'] = build_items(d)
+    out['meta'] = {
+        'stores': STORES, 'periods': [{'期間': p, '開始': s, '終了': e, '日数': int(nd.get(p, 0))} for p, s, e in PERIODS],
+        'prev': PREV, 'cur': CUR, 'categories': CATEGORIES, 'class_map': CLASS_MAP,
+        'dow_days': {w: int(d[d.曜日 == w].date.nunique()) for w in DOW},
+        'thresholds': {'min_order_days': MIN_ORDER_DAYS, 'early_soldout_min': EARLY_SOLDOUT_MIN,
+                       'chance_early_rate': CHANCE_EARLY_RATE, 'chance_max_waste': CHANCE_MAX_WASTE,
+                       'waste_rate': WASTE_RATE, 'waste_yen': WASTE_YEN, 'waste_early_rate': WASTE_EARLY_RATE,
+                       'chain_min_stores': CHAIN_MIN_STORES, 'lunch_peak_min': LUNCH_PEAK_MIN},
+        'input': input_label,
+    }
     return out
+
+
+ITEM_STATS = ['仕入数', '販売数', '廃棄数', '廃棄高', '販売高', '荒利益高', '発注日', '早期品切', '昼前品切', '品切日', '廃棄日']
+
+
+def build_items(d):
+    """店舗×単品ごとに、28日合計・期間別・曜日別の基本量をまとめる（判定は画面側で行う）。
+
+    出力は列名＋行配列の形にしてサイズを抑える。統計量の並びは ITEM_STATS。
+    """
+    d = d.copy()
+    d['昼前品切'] = ((d.品切回数 > 0) & (d.soT < LUNCH_PEAK_MIN) & (d.販売数 > 0)).astype(int)
+    d['品切日'] = ((d.品切回数 > 0) & (d.販売数 > 0)).astype(int)
+    d['廃棄日'] = (d.廃棄数 > 0).astype(int)
+    k = ['店舗名', 'DEPT名', 'CLASS名', '報告カテゴリ', '商品名']
+    d['報告カテゴリ'] = d['報告カテゴリ'].fillna('（対応なし）')
+    med = d.groupby(k).soT.median()   # judge_items の「品切時刻中央」と同じ定義
+    d = d[(d[['仕入数', '販売数', '廃棄数']].sum(axis=1) > 0)]
+    tot = d.groupby(k)[ITEM_STATS].sum()
+    per = d.groupby(k + ['期間'])[ITEM_STATS].sum()
+    dow = d.groupby(k + ['曜日'])[ITEM_STATS].sum()
+    pnames = [p for p, _, _ in PERIODS]
+    rows = []
+    for key, r in tot.iterrows():
+        def vec(frame, labels, lv):
+            out = []
+            for lab in labels:
+                try:
+                    out.append([int(round(v)) for v in frame.loc[key + (lab,)].tolist()])
+                except KeyError:
+                    out.append([0] * len(ITEM_STATS))
+            return out
+        m = med.get(key, np.nan)
+        rows.append([key[0], key[1], key[2], key[3], key[4],
+                     [int(round(v)) for v in r.tolist()], None if pd.isna(m) else int(m),
+                     vec(per, pnames, '期間'), vec(dow, list(DOW), '曜日')])
+    return {'cols': ['店舗名', 'DEPT名', 'CLASS名', '報告カテゴリ', '商品名', '合計', '品切時刻中央分', '期間別', '曜日別'],
+            'stats': ITEM_STATS, 'periods': pnames, 'dows': list(DOW), 'rows': rows}
 
 
 def build_cat_store(d, nd):
@@ -252,12 +304,16 @@ def main():
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     for name, rows in data.items():
+        if name in ('items', 'meta'):
+            (out / f'{name}.json').write_text(json.dumps(rows, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
+            continue
         (out / f'{name}.json').write_text(json.dumps({'rows': rows, 'input': label}, ensure_ascii=False, indent=1),
                                           encoding='utf-8')
-    (out / 'data.js').write_text('window.AICO_DATA = ' + json.dumps({k: v for k, v in data.items()},
-                                 ensure_ascii=False) + ';\n', encoding='utf-8')
+    (out / 'data.js').write_text('window.AICO_DATA = ' + json.dumps(data, ensure_ascii=False, separators=(',', ':'))
+                                 + ';\n', encoding='utf-8')
     for k, v in data.items():
-        print(f'{k:14s} {len(v):5d} 行')
+        n = len(v['rows']) if isinstance(v, dict) and 'rows' in v else len(v)
+        print(f'{k:14s} {n:5d} 行')
 
 
 if __name__ == '__main__':
