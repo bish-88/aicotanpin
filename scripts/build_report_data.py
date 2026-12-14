@@ -1,0 +1,264 @@
+# -*- coding: utf-8 -*-
+"""AICO単品 廃棄削減・チャンス商品レポートのデータを元CSVから再集計するスクリプト。
+
+使い方:
+    pip install pandas numpy
+    python scripts/build_report_data.py data/raw/AICO11_16to11_30.csv data/raw/AICO12_1to12_13.csv
+
+出力:
+    report/data/*.json   … 各データセット（行データ＋集計条件のメタ情報）
+    report/data/data.js  … report/index.html がダブルクリックでも開けるよう、上記をまとめたJS
+
+判定基準は docs/指標定義.md を参照。基準値は下の「判定パラメータ」で変更できます。
+"""
+import argparse
+import json
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+# ---- 判定パラメータ -------------------------------------------------------
+STORES = ['豊中服部元町一丁目', '吹田豊津中学校前', '新御堂筋上新田', '吹田青山台三丁目']
+PERIODS = [  # (期間区分, 開始日, 終了日)
+    ('11/16-11/30', '2026-11-16', '2026-11-30'),
+    ('12/1-12/6', '2026-12-01', '2026-12-06'),
+    ('12/7-12/13', '2026-12-07', '2026-12-13'),
+]
+PREV, CUR = '12/1-12/6', '12/7-12/13'   # 前週比・前週差の比較対象
+EARLY_SOLDOUT_MIN = 17 * 60   # 「早い品切れ」とみなす時刻（17:00より前）
+MIN_ORDER_DAYS = 7            # 単品判定の対象とする最低発注日数（28日中）
+CHANCE_EARLY_RATE = 0.5       # チャンス：17時前品切が発注日の50%以上
+CHANCE_MAX_WASTE = 0.06       # チャンス：廃棄率6%以下
+WASTE_RATE = 0.12             # 減らす／振り分け：廃棄率12%以上
+WASTE_YEN = 1000              # 減らす／振り分け：廃棄高1,000円以上
+WASTE_EARLY_RATE = 0.3        # 減らす：17時前品切30%未満、振り分け：30%以上
+CHAIN_MIN_STORES = 3          # 全店共通チャンス：3店舗以上
+
+# 元データのCLASS名 → レポートの20カテゴリ（指定順）
+CLASS_MAP = {
+    '弁当': '弁当', 'チルド弁当': 'チルド弁当', '長鮮度チルド弁当': 'チルド弁当', '寿司': '常温寿司',
+    'おにぎり': 'おにぎり', 'サンドイッチ': '調理パン', '長鮮度サンドイッチ': '調理パン',
+    'ロール・その他': '調理パン', '長鮮度ロール・その他': '調理パン', 'ワンハンドスナック他': 'ワンハンドスナック',
+    '冷し麺': '冷し麺', 'ホット麺': 'ホット麺', 'パスタ': 'パスタ', '焼そば他': '焼きそば他', 'サラダ': 'サラダ',
+    'オリジナル惣菜': 'オリジナル惣菜', 'オリジナル軽食': 'オリジナル軽食', 'チルド和洋菓子': 'チルド和洋菓子',
+    '食卓パン': '食卓パン', 'ＬＷオリジナル食卓パン': '食卓パン', '菓子パン': '菓子パン', '惣菜パン': '惣菜パン',
+    '健康・機能性ベーカリー': '健康・機能性ベーカリー', 'ＬＷ農産（野菜）ＡＩ．ＣＯ': 'カット野菜',
+    'カットフルーツＡＩ．ＣＯ': 'カットフルーツ',
+}
+CATEGORIES = ['弁当', 'チルド弁当', '常温寿司', 'おにぎり', '調理パン', 'ワンハンドスナック', '冷し麺', 'ホット麺',
+              'パスタ', '焼きそば他', 'サラダ', 'オリジナル惣菜', 'オリジナル軽食', 'チルド和洋菓子', '食卓パン',
+              '菓子パン', '惣菜パン', '健康・機能性ベーカリー', 'カット野菜', 'カットフルーツ']
+DOW = '月火水木金土日'
+NUM_COLS = ['仕入数', '販売数', '廃棄数', '廃棄高', '販売高', '荒利益高', '品切回数']
+
+
+def r0(v, n=0):
+    return None if v is None or pd.isna(v) or np.isinf(v) else round(float(v), n)
+
+
+def hm(v):
+    return None if pd.isna(v) else f"{int(v) // 60}:{int(v) % 60:02d}"
+
+
+def to_min(t):
+    try:
+        h, m = str(t).split(':')
+        return int(h) * 60 + int(m)
+    except ValueError:
+        return np.nan
+
+
+def load(paths):
+    d = pd.concat([pd.read_csv(p, encoding='cp932', na_values=['*'], dtype={'品切時刻': str}) for p in paths],
+                  ignore_index=True)
+    d = d[d['店舗名'].isin(STORES)].copy()
+    d['date'] = pd.to_datetime(d['年月日'])
+    d['期間'] = None
+    for name, s, e in PERIODS:
+        d.loc[(d.date >= s) & (d.date <= e), '期間'] = name
+    d = d[d['期間'].notna()].copy()
+    for c in NUM_COLS:
+        d[c] = pd.to_numeric(d[c], errors='coerce').fillna(0)
+    d['soT'] = d['品切時刻'].map(to_min)
+    d['曜日'] = d.date.dt.dayofweek.map(lambda i: DOW[i])
+    d['早期品切'] = ((d.品切回数 > 0) & (d.soT < EARLY_SOLDOUT_MIN) & (d.販売数 > 0)).astype(int)
+    d['発注日'] = (d.仕入数 > 0).astype(int)
+    d['報告カテゴリ'] = d['CLASS名'].map(CLASS_MAP)
+    unknown = sorted(set(d.loc[d.報告カテゴリ.isna(), 'CLASS名'].dropna()))
+    if unknown:
+        print('警告: カテゴリ対応のないCLASS名があります（cat_storeから除外）:', unknown)
+    return d
+
+
+def build(d, input_label):
+    out = {}
+    nd = d.groupby('期間').date.nunique()
+
+    # 期間合計
+    t = d.groupby('期間')[['仕入数', '販売数', '廃棄数', '廃棄高', '販売高', '荒利益高']].sum()
+    out['period_total'] = [
+        {'期間': p, '日数': int(nd[p]), '廃棄高': r0(r.廃棄高), '販売高': r0(r.販売高), '廃棄数': r0(r.廃棄数),
+         '1日廃棄高': r0(r.廃棄高 / nd[p]), '1日販売高': r0(r.販売高 / nd[p]), '1日廃棄数': r0(r.廃棄数 / nd[p], 1),
+         '廃棄高率': r0(r.廃棄高 / r.販売高 * 100, 2)}
+        for p, r in t.iterrows()]
+
+    # 店舗×期間
+    t = d.groupby(['店舗名', '期間'])[['廃棄高', '販売高']].sum().reset_index()
+    out['store_period'] = [{'店舗名': r.店舗名, '期間': r.期間, '1日廃棄高': r0(r.廃棄高 / nd[r.期間]),
+                            '廃棄高率': r0(r.廃棄高 / r.販売高 * 100, 2)} for r in t.itertuples()]
+
+    # 曜日（4店合計／店舗別）
+    t = d.groupby('曜日').agg(廃棄高=('廃棄高', 'sum'), 販売高=('販売高', 'sum'), 日数=('date', 'nunique'))
+    out['dow'] = [{'曜日': w, '日数': int(t.loc[w, '日数']), '1日廃棄高': r0(t.loc[w, '廃棄高'] / t.loc[w, '日数']),
+                   '廃棄高率': r0(t.loc[w, '廃棄高'] / t.loc[w, '販売高'] * 100, 2)} for w in DOW if w in t.index]
+    t = d.groupby(['店舗名', '曜日']).agg(廃棄高=('廃棄高', 'sum'), 販売高=('販売高', 'sum'),
+                                       日数=('date', 'nunique')).reset_index()
+    out['store_dow'] = [{'店舗名': r.店舗名, '曜日': r.曜日, '日数': int(r.日数), '1日廃棄高': r0(r.廃棄高 / r.日数),
+                         '廃棄高率': r0(r.廃棄高 / r.販売高 * 100, 2)} for r in t.itertuples()]
+
+    # CLASS別廃棄高（元データのCLASS名のまま）
+    t = d.groupby('CLASS名')[['廃棄高', '販売高']].sum()
+    t = t[t.廃棄高 > 0].sort_values('廃棄高', ascending=False)
+    out['class_waste'] = [{'カテゴリ': k, '廃棄高': r0(r.廃棄高), '廃棄高率': r0(r.廃棄高 / r.販売高 * 100, 1)}
+                          for k, r in t.iterrows()]
+
+    # 20カテゴリ×店舗（4店合計含む）×期間（28日計含む）
+    out['cat_store'] = build_cat_store(d, nd)
+
+    # 店舗×単品の判定
+    W, M, C, cc = judge_items(d)
+    out['waste_items'], out['mixed_items'], out['chance_items'], out['chain_chance'] = W, M, C, cc
+    return out
+
+
+def build_cat_store(d, nd):
+    c = d[d.報告カテゴリ.notna()]
+    cols = ['販売高', '販売数', '廃棄数', '廃棄高', '荒利益高']
+    frames = []
+    for st_label, sub in [('4店合計', c)] + [(s, c[c.店舗名 == s]) for s in STORES]:
+        g = sub.groupby(['期間', '報告カテゴリ'])[cols].sum()
+        a = sub.groupby('報告カテゴリ')[cols].sum()
+        a['期間'] = '28日計'
+        g = pd.concat([g.reset_index(), a.reset_index()], ignore_index=True)
+        g['店舗名'] = st_label
+        frames.append(g)
+    g = pd.concat(frames, ignore_index=True)
+    days = dict(nd)
+    days['28日計'] = int(nd.sum())
+    g['日数'] = g.期間.map(days)
+    g['日販売高'] = g.販売高 / g.日数
+    den = g.販売数 + g.廃棄数
+    g['販売率'] = g.販売数 / den.replace(0, np.nan) * 100
+    g['廃棄率'] = g.廃棄数 / den.replace(0, np.nan) * 100
+    g['粗利率'] = g.荒利益高 / g.販売高.replace(0, np.nan) * 100
+    key = g.set_index(['店舗名', '報告カテゴリ', '期間'])
+    rows = []
+    for r in g.itertuples():
+        def pick(p, col):
+            try:
+                return key.loc[(r.店舗名, r.報告カテゴリ, p), col]
+            except KeyError:
+                return np.nan
+        a, b = pick(PREV, '日販売高'), pick(CUR, '日販売高')
+        wa, wb = pick(PREV, '廃棄率'), pick(CUR, '廃棄率')
+        rows.append({
+            'id': f"{r.店舗名}|{r.期間}|{r.報告カテゴリ}", '店舗名': r.店舗名, '期間': r.期間, 'カテゴリ': r.報告カテゴリ,
+            '並び順': CATEGORIES.index(r.報告カテゴリ) + 1, '販売高': r0(r.販売高), '1日販売高': r0(r.日販売高),
+            '販売数': r0(r.販売数), '販売率': r0(r.販売率, 1), '廃棄率': r0(r.廃棄率, 1), '廃棄数': r0(r.廃棄数),
+            '廃棄高': r0(r.廃棄高), '粗利率': r0(r.粗利率, 1),
+            '販売高前週比': r0((b / a - 1) * 100, 1) if a and not pd.isna(a) else None,
+            '廃棄率前週差': r0(wb - wa, 1) if not (pd.isna(wa) or pd.isna(wb)) else None,
+        })
+    order = {s: i for i, s in enumerate(['4店合計'] + STORES)}
+    porder = {p: i for i, p in enumerate(['28日計'] + [p for p, _, _ in PERIODS])}
+    rows.sort(key=lambda x: (order[x['店舗名']], porder[x['期間']], x['並び順']))
+    return rows
+
+
+def top_dow(x, col):
+    s = x[x[col] > 0].groupby('曜日').size()
+    return '' if s.empty else '・'.join([w for w in DOW if w in s.index and s[w] == s.max()])
+
+
+def judge_items(d):
+    k = ['店舗名', 'DEPT名', 'CLASS名', '商品名']
+    g = d.groupby(k).agg(仕入=('仕入数', 'sum'), 販売=('販売数', 'sum'), 廃棄=('廃棄数', 'sum'), 廃棄高=('廃棄高', 'sum'),
+                         販売高=('販売高', 'sum'), 粗利=('荒利益高', 'sum'), 発注日=('発注日', 'sum'),
+                         早期品切=('早期品切', 'sum'), 品切中央=('soT', 'median'))
+    for tag, p in [('W1', PREV), ('W2', CUR)]:
+        w = d[d.期間 == p].groupby(k).agg(**{f'廃棄{tag}': ('廃棄数', 'sum'), f'早期{tag}': ('早期品切', 'sum')})
+        g = g.join(w)
+    g = g.fillna({c: 0 for c in ['廃棄W1', '早期W1', '廃棄W2', '早期W2']})
+    wd = d.groupby(k)[['曜日', '廃棄数']].apply(lambda x: top_dow(x, '廃棄数')).rename('廃棄曜日')
+    sd = d.groupby(k)[['曜日', '早期品切']].apply(lambda x: top_dow(x, '早期品切')).rename('品切曜日')
+    g = g.join(wd).join(sd).reset_index()
+    g = g[g.発注日 >= MIN_ORDER_DAYS].copy()
+    g['廃棄率'] = g.廃棄 / g.仕入.replace(0, np.nan)
+    g['早期率'] = g.早期品切 / g.発注日
+    g['単価'] = g.販売高 / g.販売.replace(0, np.nan)
+    g['日平均仕入'] = g.仕入 / g.発注日
+    g['日平均廃棄'] = g.廃棄 / g.発注日
+    base = (g.廃棄率 >= WASTE_RATE) & (g.廃棄高 >= WASTE_YEN)
+    W = g[base & (g.早期率 < WASTE_EARLY_RATE)].sort_values('廃棄高', ascending=False)
+    M = g[base & (g.早期率 >= WASTE_EARLY_RATE)].sort_values('廃棄高', ascending=False)
+    C = g[(g.早期率 >= CHANCE_EARLY_RATE) & (g.廃棄率.fillna(0) <= CHANCE_MAX_WASTE)].copy()
+    C['機会売上'] = C.早期品切 * C.単価
+    C['機会粗利'] = C.機会売上 * (C.粗利 / C.販売高)
+    C = C.sort_values('機会売上', ascending=False)
+
+    def wact(r):
+        if r.日平均廃棄 >= 1:
+            return f"1日 −{int(round(r.日平均廃棄))}個"
+        if r.日平均仕入 <= 2.3:
+            return f"{r.廃棄曜日}曜は−1個（最低数で余る）"
+        return f"{r.廃棄曜日}曜から −1個"
+
+    w_rows = [{'id': f"{r.店舗名}|{r.商品名}", '店舗名': r.店舗名, 'カテゴリ': r.CLASS名, '商品名': r.商品名,
+               '仕入': int(r.仕入), '廃棄': int(r.廃棄), '廃棄率': r0(r.廃棄率 * 100, 1), '廃棄高': int(r.廃棄高),
+               '粗利': int(r.粗利), '発注日数': int(r.発注日), '1日平均仕入': r0(r.日平均仕入, 1),
+               '12/1-6廃棄': int(r.廃棄W1), '12/7-13廃棄': int(r.廃棄W2), '廃棄が多い曜日': r.廃棄曜日,
+               '推奨アクション': wact(r)} for r in W.itertuples()]
+    m_rows = [{'id': f"{r.店舗名}|{r.商品名}", '店舗名': r.店舗名, 'カテゴリ': r.CLASS名, '商品名': r.商品名,
+               '廃棄': int(r.廃棄), '廃棄率': r0(r.廃棄率 * 100, 1), '廃棄高': int(r.廃棄高), '早期品切日': int(r.早期品切),
+               '発注日数': int(r.発注日), '廃棄が多い曜日': r.廃棄曜日, '品切が多い曜日': r.品切曜日,
+               '推奨アクション': f"総量維持。{r.廃棄曜日}曜−1・{r.品切曜日}曜+1"} for r in M.itertuples()]
+    c_rows = []
+    for r in C.itertuples():
+        base_n = max(2, int(round(r.日平均仕入)))
+        c_rows.append({'id': f"{r.店舗名}|{r.商品名}", '店舗名': r.店舗名, 'カテゴリ': r.CLASS名, '商品名': r.商品名,
+                       '仕入': int(r.仕入), '販売': int(r.販売), '廃棄': int(r.廃棄), '発注日数': int(r.発注日),
+                       '早期品切日': int(r.早期品切), '早期品切率': r0(r.早期率 * 100, 0), '品切時刻中央': hm(r.品切中央),
+                       '1日平均仕入': r0(r.日平均仕入, 1), '12/1-6早期品切': int(r.早期W1),
+                       '12/7-13早期品切': int(r.早期W2), '単価': r0(r.単価), '機会売上': r0(r.機会売上),
+                       '機会粗利': r0(r.機会粗利), '推奨アクション': f"1日 +1個（{base_n}→{base_n + 1}）"})
+    cc = C.groupby('商品名').agg(店舗数=('店舗名', 'nunique'), 店舗=('店舗名', lambda s: '、'.join(s)),
+                               早期品切日=('早期品切', 'sum'), 機会売上=('機会売上', 'sum'),
+                               カテゴリ=('CLASS名', 'first')).reset_index()
+    cc = cc[cc.店舗数 >= CHAIN_MIN_STORES].sort_values(['店舗数', '機会売上'], ascending=False)
+    cc_rows = [{'商品名': r.商品名, 'カテゴリ': r.カテゴリ, '店舗数': int(r.店舗数), '店舗': r.店舗,
+                '早期品切日': int(r.早期品切日), '機会売上': r0(r.機会売上)} for r in cc.itertuples()]
+    return w_rows, m_rows, c_rows, cc_rows
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('csv', nargs='+', help='元の単品CSV（cp932）')
+    ap.add_argument('--out', default=str(Path(__file__).resolve().parent.parent / 'report' / 'data'))
+    a = ap.parse_args()
+    d = load(a.csv)
+    label = ', '.join(Path(p).name for p in a.csv)
+    data = build(d, label)
+    out = Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+    for name, rows in data.items():
+        (out / f'{name}.json').write_text(json.dumps({'rows': rows, 'input': label}, ensure_ascii=False, indent=1),
+                                          encoding='utf-8')
+    (out / 'data.js').write_text('window.AICO_DATA = ' + json.dumps({k: v for k, v in data.items()},
+                                 ensure_ascii=False) + ';\n', encoding='utf-8')
+    for k, v in data.items():
+        print(f'{k:14s} {len(v):5d} 行')
+
+
+if __name__ == '__main__':
+    main()
