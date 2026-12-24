@@ -29,7 +29,7 @@
     }
     add(e, kids); return e;
   }
-  function add(e, kids) { for (const k of kids.flat(9)) if (k != null && k !== false) e.append(k instanceof Node ? k : String(k)); return e; }
+  function add(e, kids) { for (const k of kids.flat(9)) if (k != null && k !== false) e.append(k instanceof Node ? k : String(k).replace(/([＋−±])¥/g, '$1\u2060¥')); return e; }   // 符号と¥の間で改行させない
   const put = (box, ...kids) => { box.replaceChildren(); return add(box, kids); };   // null は無視して中身を入れ替える
   const NS = 'http://www.w3.org/2000/svg';
   const s = (t, a, txt) => { const e = document.createElementNS(NS, t); for (const k in a) if (a[k] != null) e.setAttribute(k, a[k]); if (txt != null) e.textContent = txt; return e; };
