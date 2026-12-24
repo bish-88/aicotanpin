@@ -48,6 +48,7 @@ main{max-width:1280px;margin:0 auto;padding:14px 12px calc(84px + env(safe-area-
 /* ホーム最上部 */
 .hero{background:var(--panel);border:1px solid var(--rule);border-radius:var(--r);padding:16px;box-shadow:var(--sh);display:grid;gap:14px}
 .hero h2{font-size:20px;line-height:1.45;font-weight:800;text-wrap:balance}
+.nb{display:inline-block}
 .hero p{color:var(--ink-2);font-size:13.5px}
 .cnts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
 .cnts button{border:1px solid var(--rule);background:#fff;border-radius:10px;padding:8px 4px;text-align:center;font-size:11.5px;font-weight:700;color:var(--ink-2);line-height:1.35;min-width:0}
@@ -58,6 +59,7 @@ main{max-width:1280px;margin:0 auto;padding:14px 12px calc(84px + env(safe-area-
 /* KPI */
 .kpis{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .kpi{background:#fff;border:1px solid var(--rule);border-radius:var(--r);padding:11px 12px;min-width:0;box-shadow:var(--sh);display:flex;flex-direction:column;gap:1px}
+.kpi.wide{grid-column:1/-1}.kpi.wide .link{align-self:flex-start;margin-top:4px}
 .kpi.main{grid-column:1/-1;background:var(--band);color:#fff;border-color:var(--band)}
 .kpi.main .k,.kpi.main .d{color:var(--band-2)}.kpi.main .v{font-size:28px}
 .kpi .k{font-size:12px;color:var(--ink-2);font-weight:700;line-height:1.35}
@@ -127,6 +129,7 @@ tbody tr:last-child td{border-bottom:0}tbody tr:hover td{background:#f8fafc}
 .rank{display:flex;flex-direction:column;gap:4px}
 .rk{display:grid;grid-template-columns:minmax(56px,28%) minmax(0,1fr) auto;gap:8px;align-items:center;border:0;background:none;padding:4px;border-radius:7px;font-size:13px;text-align:left;width:100%}
 button.rk:hover{background:var(--accent-soft)}
+.wrapl .rk .lb{white-space:normal;line-height:1.35}
 .rk .lb{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}.rk .tr{height:12px;background:var(--soft);border-radius:4px;overflow:hidden}.rk .tr i{display:block;height:100%;border-radius:0 4px 4px 0}
 .hm{display:grid;grid-template-columns:74px repeat(7,minmax(0,1fr));gap:3px;font-size:11px}
 .hm div{border-radius:4px;padding:5px 1px;text-align:center;min-width:0;font-variant-numeric:tabular-nums}

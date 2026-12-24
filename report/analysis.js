@@ -56,15 +56,15 @@ window.AICO_ANALYSIS = (A) => {
   const cmp = () => { if (ST.per === 'all') return [CUR, PREV]; return [+ST.per, +ST.per > 0 ? +ST.per - 1 : null]; };
   /** 日の範囲 [a,b) の合計。率は必ず合計どうしの割り算（単純平均しない） */
   function agg(items, a, b) {
-    const o = {days: b - a, s: 0, w: 0, b: 0, y: 0, wy: 0, g: 0, cost: 0, ly: [0, 0, 0], lg: [0, 0, 0], early: 0, od: 0};
+    const o = {days: b - a, s: 0, w: 0, b: 0, y: 0, wy: 0, g: 0, dc: 0, cost: 0, ly: [0, 0, 0], lg: [0, 0, 0], early: 0, od: 0};
     for (const x of items) for (let i = a; i < b; i++) {
       const d = x.D[i]; if (!d.row) continue;
-      o.s += d.s; o.w += d.w; o.b += d.b; o.y += d.y; o.wy += d.wy; o.g += d.g; o.cost += d.w * x.cost;
+      o.s += d.s; o.w += d.w; o.b += d.b; o.y += d.y; o.wy += d.wy; o.g += d.g; o.dc += d.dc; o.cost += d.w * x.cost;
       if (d.b > 0) o.od++; if (d.t != null && d.t < SET.early_hour * 60 && d.s > 0) o.early++;
       if (d.lost && d.t != null) for (let k = 0; k < 3; k++) { o.ly[k] += d.lost[k] * x.price; o.lg[k] += d.lost[k] * Math.max(0, x.margin); }
     }
     const D = o.days || 1;
-    Object.assign(o, {yd: o.y / D, gd: o.g / D, wd: o.wy / D, cd: o.cost / D, lyd: o.ly.map((v) => v / D), lgd: o.lg.map((v) => v / D), wr: div(o.w, o.s + o.w), sr: div(o.s, o.s + o.w), gr: div(o.g, o.y)});
+    Object.assign(o, {yd: o.y / D, gd: o.g / D, wd: o.wy / D, cd: o.cost / D, lyd: o.ly.map((v) => v / D), lgd: o.lg.map((v) => v / D), wr: div(o.w, o.s + o.w), sr: div(o.s, o.s + o.w), gr: div(o.g, o.y), dcd: o.dc / D, bai: o.dc + o.wy, bd: (o.dc + o.wy) / D, br: div(o.dc + o.wy, o.y + o.dc), dr: div(o.dc, o.y + o.dc)});
     return o;
   }
   const aggP = (items, p) => agg(items, ...range(p));
@@ -136,8 +136,8 @@ window.AICO_ANALYSIS = (A) => {
     const tone = (v, good) => !U.ok(v) || Math.abs(v) < 0.003 ? '' : (v > 0) === good ? 'good' : 'bad', top = rows.slice().sort((a, b) => b.a.wy - a.a.wy).slice(0, 12);
     return h('div.stack', h('div', {id: 'lvTabs'}, U.chips(LV, lv, (k) => { ST.glv = k; A.render(); }, '集計の単位')),
       h('div.panel', h('h3', `${LVN[lv]}別 廃棄高（${perLabel(ST.per)}、上位${top.length}件）`), U.rank(top.map((r) => ({name: r.c, v: r.a.wy, r, color: r.a.wr >= 0.08 ? '#c2410c' : '#64748b'})), (v, r) => `${f.yen(v)}（${f.pct(r.r.a.wr)}）`, null, (r) => to(r.name)), h('p.small.muted', '橙は廃棄率8%以上。押すとその分類の商品一覧へ')),
-      h('div', {id: 'catTable'}, U.table([[LVN[lv], 'l'], ['1日販売高'], ['前週比'], ['1日荒利益高'], ['前週比'], ['荒利益率'], ['廃棄率'], ['前週差'], ['廃棄高'], ['廃棄の原価'], ['機会損失推定（荒利）'], ['増／減／振替']], rows.map((r) => h('tr', h('td.l', h('button.nm', {type: 'button', onclick: () => to(r.c)}, r.c), r.par ? h('div.meta', r.par) : null),
-        h('td.n', f.yen(r.a.yd)), h('td.n', {class: tone(r.dy, true)}, f.spct(r.dy)), h('td.n', f.yen(r.a.gd)), h('td.n', {class: tone(r.dg, true)}, f.spct(r.dg)), h('td.n', f.pct(r.a.gr)), h('td.n', {class: r.a.wr >= 0.08 ? 'bad' : ''}, f.pct(r.a.wr)), h('td.n', {class: tone(r.dw, false)}, f.spt(r.dw)), h('td.n', f.yen(r.a.wy)), h('td.n', f.yen(r.a.cost)), h('td.n', f.yen(r.a.lg[1])), h('td.n', `${r.i}／${r.d}／${r.w}`))))));
+      h('div', {id: 'catTable'}, U.table([[LVN[lv], 'l'], ['1日販売高'], ['前週比'], ['1日荒利益高'], ['前週比'], ['荒利益率'], ['廃棄率'], ['前週差'], ['廃棄高'], ['廃棄の原価'], ['推定値引額'], ['売変III率'], ['機会損失推定（荒利）'], ['増／減／振替']], rows.map((r) => h('tr', h('td.l', h('button.nm', {type: 'button', onclick: () => to(r.c)}, r.c), r.par ? h('div.meta', r.par) : null),
+        h('td.n', f.yen(r.a.yd)), h('td.n', {class: tone(r.dy, true)}, f.spct(r.dy)), h('td.n', f.yen(r.a.gd)), h('td.n', {class: tone(r.dg, true)}, f.spct(r.dg)), h('td.n', f.pct(r.a.gr)), h('td.n', {class: r.a.wr >= 0.08 ? 'bad' : ''}, f.pct(r.a.wr)), h('td.n', {class: tone(r.dw, false)}, f.spt(r.dw)), h('td.n', f.yen(r.a.wy)), h('td.n', f.yen(r.a.cost)), h('td.n', f.yen(r.a.dc)), h('td.n', f.pct(r.a.br)), h('td.n', f.yen(r.a.lg[1])), h('td.n', `${r.i}／${r.d}／${r.w}`))))));
   }
 
   // ---- 複数店舗で共通する商品 ----

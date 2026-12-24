@@ -229,7 +229,24 @@ def build_items(d):
             'stats': ITEM_STATS, 'periods': pnames, 'dows': list(DOW), 'rows': rows}
 
 
-DAILY_COLS = ['日', '仕入数', '販売数', '廃棄数', '品切分', '在庫数', '販売高', '廃棄高', '荒利益高']
+DAILY_COLS = ['日', '仕入数', '販売数', '廃棄数', '品切分', '在庫数', '販売高', '廃棄高', '荒利益高', '値引額']
+
+
+def estimate_discount(x, fallback):
+    """推定値引額 ＝ その日の定価 × 販売数 − 販売高。元CSVに値引の列がないための推定。
+
+    定価は仕入売価÷仕入数。仕入のない日は直前（なければ直後）の仕入日の値、仕入が一度もなければ他店の値を使う。
+    標準売価が変わった商品で、新旧どちらかの売価どおりに売れている日は値引とみなさない。
+    1円の差は端数処理なので無視する。
+    """
+    unit = (x.iv / x.b.where(x.b > 0)).where(x.iv > 0)
+    seen = unit.dropna()
+    lst = unit.ffill().bfill().fillna(fallback)
+    d = lst * x.s - x.y
+    if len(seen) and seen.max() / seen.min() > 1.01:
+        up = x.y / x.s.where(x.s > 0)
+        d = d.where(~(((up / seen.min() - 1).abs() < 0.011) | ((up / seen.max() - 1).abs() < 0.011)), 0)
+    return d.where((x.s > 0) & (d > 1.5), 0).fillna(0).round().astype(int)
 
 
 def build_daily(d):
@@ -243,21 +260,24 @@ def build_daily(d):
     d['報告カテゴリ'] = d['報告カテゴリ'].fillna('（対応なし）')
     active = (d[['仕入数', '販売数', '廃棄数']].sum(axis=1) > 0) | (d.品切回数 > 0)
     a = d[active].copy()
-    a['仕入売価'] = pd.to_numeric(a['仕入売価'], errors='coerce')
+    a['仕入売価'] = pd.to_numeric(a['仕入売価'], errors='coerce').fillna(0)
     a['単価'] = a.仕入売価 / a.仕入数.replace(0, np.nan)
     a['so'] = a.soT.where(a.品切回数 > 0)
     dates = sorted(d.date.unique())
     di = {x: i for i, x in enumerate(dates)}
     g = a.groupby(k + ['date'], sort=False).agg(
         b=('仕入数', 'sum'), s=('販売数', 'sum'), w=('廃棄数', 'sum'), so=('so', 'min'),
-        st=('在庫数', lambda v: v.sum(min_count=1)), y=('販売高', 'sum'), wy=('廃棄高', 'sum'), g=('荒利益高', 'sum')).reset_index()
-    price = a.groupby(k).単価.median()
+        st=('在庫数', lambda v: v.sum(min_count=1)), y=('販売高', 'sum'), wy=('廃棄高', 'sum'), g=('荒利益高', 'sum'),
+        iv=('仕入売価', 'sum')).reset_index()
+    price = a[a.単価 > 0].groupby(k).単価.median()
+    chain = a[a.単価 > 0].groupby('商品名').単価.median()
     rows = []
     for key, x in g.sort_values('date').groupby(k, sort=False):
         flat = []
+        x = x.assign(dc=estimate_discount(x, chain.get(key[-1], np.nan)))
         for r in x.itertuples():
             flat.append([di[r.date], int(r.b), int(r.s), int(r.w), -1 if pd.isna(r.so) else int(r.so),
-                         None if pd.isna(r.st) else int(r.st), int(r.y), int(r.wy), int(r.g)])
+                         None if pd.isna(r.st) else int(r.st), int(r.y), int(r.wy), int(r.g), int(r.dc)])
         p = price.get(key, np.nan)
         rows.append([STORES.index(key[0]), *key[1:], None if pd.isna(p) else round(float(p)), flat])
     return {'dates': [pd.Timestamp(x).strftime('%Y-%m-%d') for x in dates], 'cols': DAILY_COLS,
