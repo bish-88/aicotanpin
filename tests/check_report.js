@@ -1,129 +1,88 @@
-// report/index.html の表示・集計チェック（Playwright）
+// report/ の表示・集計チェック（Playwright）。外部通信はしません。
 // 使い方: AICO_PASSWORD=xxxx node tests/check_report.js
-// （playwright が必要。先に scripts/build_report_data.py で report/data/*.json を作っておくこと。外部通信はしません）
-const path = require('path');
-const fs = require('fs');
-const {chromium} = require('playwright');
-
-const ROOT = path.resolve(__dirname, '..');
-const URL = 'file://' + path.join(ROOT, 'report', 'index.html');
-const OUT = process.env.SHOT_DIR || '';
-const PW = process.env.AICO_PASSWORD;   // パスワードはリポジトリに書かず、環境変数で渡す
-if (!PW) { console.error('AICO_PASSWORD を指定してください（例: AICO_PASSWORD=xxxx node tests/check_report.js）'); process.exit(2); }
-async function openUnlocked(p) {
-  await p.goto(URL);
-  await p.fill('#pw', '0000'); await p.click('#pwBtn'); await p.waitForFunction(() => /違います/.test(document.getElementById('lockMsg').textContent), null, {timeout: 20000});
-  await p.fill('#pw', PW); await p.click('#pwBtn'); await p.waitForFunction(() => window.AICO_APP, null, {timeout: 20000});
+// 先に scripts/build_report_data.py で report/data/ の平文JSON（コミットされない）と data.enc.js を作っておくこと。
+const path = require('path'), fs = require('fs'), {chromium} = require('playwright');
+const ROOT = path.resolve(__dirname, '..'), URL_ = 'file://' + path.join(ROOT, 'report', 'index.html'), PW = process.env.AICO_PASSWORD;
+if (!PW) { console.error('AICO_PASSWORD を指定してください'); process.exit(2); }
+const raw = (n) => JSON.parse(fs.readFileSync(path.join(ROOT, 'report', 'data', n + '.json'), 'utf8')), J = (n) => raw(n).rows;
+let fail = 0, n = 0; const ok = (c, m) => { n++; if (!c) { fail++; console.log('FAIL ' + m); } else if (process.env.VERBOSE) console.log('OK   ' + m); };
+const PAGES = ['home', 'stores', 'actions', 'week', 'items', 'sim', 'pdca', 'analysis', 'data'];
+const BADTXT = /NaN|undefined|Infinity|\[object|null/;
+async function open(b, w, h = 860) {
+  const c = await b.newContext({viewport: {width: w, height: h}}), p = await c.newPage(); p.errs = [];
+  p.on('pageerror', (e) => p.errs.push(String(e))); p.on('console', (m) => { if (m.type() === 'error') p.errs.push(m.text()); }); p.on('request', (r) => { if (!/^(file|data|blob):/.test(r.url())) p.errs.push('外部通信 ' + r.url()); });
+  await p.goto(URL_); return p;
 }
-const J = (n) => JSON.parse(fs.readFileSync(path.join(ROOT, 'report', 'data', n + '.json'), 'utf8')).rows;
-let fail = 0;
-const ok = (cond, msg) => { console.log((cond ? 'OK   ' : 'FAIL ') + msg); if (!cond) fail++; };
+const unlock = async (p) => { await p.fill('#pw', PW); await p.click('#pwBtn'); await p.waitForFunction(() => window.AICO_APP, null, {timeout: 60000}); };
+const layout = (p) => p.evaluate(() => { const vw = document.documentElement.clientWidth; return {sw: document.documentElement.scrollWidth, vw, txt: document.querySelector('main').innerText, over: [...document.querySelectorAll('main *, header *')].filter((e) => !e.closest('.tw') && !e.closest('svg') && e.getClientRects().length && (e.getBoundingClientRect().right > vw + 1 || e.getBoundingClientRect().left < -1)).slice(0, 3).map((e) => e.className || e.tagName)}; });
+
+async function numbers(b) {
+  const p = await open(b, 1280);
+  await p.fill('#pw', 'wrong-password'); await p.click('#pwBtn'); await p.waitForFunction(() => /違います/.test(document.getElementById('lockMsg').textContent), null, {timeout: 60000});
+  ok(await p.evaluate(() => !window.AICO_APP && document.getElementById('app').hidden), '間違ったパスワードでは開かない'); await unlock(p);
+  const r = await p.evaluate(() => {
+    const A = window.AICO_APP, I = A.ITEMS, L = A.L, key = (x) => x.key, s = (a) => a.reduce((x, y) => x + y, 0), T = L.aggP(I, 'all');
+    return {inc: I.filter((x) => x.jt === 'inc').map(key), dec: I.filter((x) => x.js === 'main').map(key), dow: I.filter((x) => x.jt === 'dow').map(key), opp: s(I.filter((x) => x.jt === 'inc').map((x) => x.opp)),
+      pt: [0, 1, 2].map((i) => L.aggP(I, i)), T, stats: I.map((x) => [x.key, x.cls, x.T, x.PS, x.DW, x.med]),
+      lv: ['cat', 'div', 'dept', 'cls', 'scl'].map((l) => { const g = L.groupsOf(l, I); return [l, g.length, s(g.map((v) => L.aggP(I.filter((x) => x[l] === v), 'all').wy))]; }),
+      parts: I.filter(A.isAct).every((x) => { const q = A.parts(x), S = x.rec.sim; return Math.abs(q.sale + q.waste + q.adj - x.rec.gain) < 1e-6 && Math.abs(S.std.dSale * x.margin - S.std.dWaste * x.cost - S.std.gain) < 1e-6 && x.rec.gain <= S.std.gain && S.low.gain <= S.std.gain + 1e-6 && S.std.gain <= S.high.gain + 1e-6; }),
+      lost: I.every((x) => x.lostQty[0] <= x.lostQty[1] + 1e-9 && x.lostQty[1] <= x.lostQty[2] + 1e-9 && x.lostGross[1] <= x.lostYen[1] + 1e-9), few: I.filter((x) => A.isAct(x) && (x.orderDays < 7 || x.ended)).length, short: I.filter((x) => A.isAct(x) && x.rec.target < 14 && x.rec.conf > 2).length, gross: I.filter((x) => x.costKnown).reduce((a, x) => { const e = Math.abs(x.y - (x.sale + x.waste) * x.cost - x.g); return a + e; }, 0) / T.g, nact: I.filter(A.isAct).length};
+  });
+  const same = (a, q) => a.length === q.length && a.every((x) => q.includes(x));
+  ok(same(r.inc, J('chance_items').map((x) => x.id)), `従来判定：早い品切れ ${r.inc.length}品がスクリプトと一致`); ok(same(r.dec, J('waste_items').map((x) => x.id)), `従来判定：廃棄 ${r.dec.length}品が一致`); ok(same(r.dow, J('mixed_items').map((x) => x.id)), `従来判定：両方 ${r.dow.length}品が一致`);
+  ok(Math.abs(r.opp - J('chance_items').reduce((a, x) => a + x['機会売上'], 0)) < 5, '従来の機会損失の合計が一致');
+  J('period_total').forEach((x, i) => { const q = r.pt[i]; ok(Math.abs(q.wy - x['廃棄高']) < 1 && Math.abs(q.y - x['販売高']) < 1 && Math.abs(q.g - x['荒利益高']) < 1 && Math.abs(q.gr * 100 - x['荒利益率']) < 0.01, `${x['期間']} の販売高・廃棄高・荒利益高・荒利益率がスクリプトと一致`); });
+  // 単品の全集計値（合計・期間別・曜日別）が、スクリプトの集計と1件ずつ一致
+  const it = raw('items'), m = new Map(r.stats.map((x) => [x[0] + '|' + x[1], x])), K = it.stats.slice(0, 11); let bad = 0;
+  it.rows.forEach((q) => { const x = m.get(q[0] + '|' + q[4] + '|' + q[2]); if (!x) { bad++; return; } const eq = (o, a) => K.every((k, i) => o[k] === a[i]); if (!eq(x[2], q[5]) || !q[7].every((a, i) => eq(x[3][i], a)) || !q[8].every((a, i) => eq(x[4][i], a))) bad++; });
+  ok(bad === 0, `単品 ${it.rows.length}件の集計値がすべて一致（不一致 ${bad}）`);
+  r.lv.forEach(([l, k, v]) => ok(Math.abs(v - r.T.wy) < 1, `${l}：${k}分類の合計が全体と一致`));
+  const dd = raw('days'), sum = (k) => dd.rows.reduce((a, q) => a + q[dd.cols.indexOf(k)], 0); ok(sum('廃棄高') === r.T.wy && sum('荒利益高') === r.T.g && sum('販売高') === r.T.y, '店舗×日の合計と一致');
+  ok(r.parts, '改善見込みの内訳の合計が見込み額と一致し、悲観≤標準≤楽観（二重計上なし）'); ok(r.lost, '機会損失は 下限≤標準≤上限、荒利≤売上'); ok(r.few === 0, '発注7日未満・発注終了の商品に数値の提案なし'); ok(r.short === 0, '対象14日未満の提案に信頼度「高」なし'); ok(r.gross < 0.02, `荒利益＝販売高−（販売＋廃棄）×原価 の誤差 ${(r.gross * 100).toFixed(2)}%`);
+  console.log(`     提案 ${r.nact}品`);
+  // 分類で絞ると KPI が変わる
+  await p.click('#lvTop button:nth-child(3)'); await p.selectOption('#fCat', '米飯'); const k = await p.evaluate(() => [document.querySelector('#kpis .kpi:nth-child(5) .v').textContent, AICO_UI.f.yen(AICO_APP.L.aggP(AICO_APP.ITEMS.filter((x) => x.dept === '米飯'), 'all').wd)]); ok(k[0] === k[1], 'DEPT 米飯で絞ると廃棄高KPIが米飯だけの値になる');
+  ok(!p.errs.length, 'エラーなし ' + p.errs.slice(0, 2)); await p.context().close();
+}
+
+async function width(b, w) {
+  const p = await open(b, w); await unlock(p);
+  const chk = async (t) => { const m = await layout(p); ok(m.sw <= m.vw && !m.over.length, `${w}px ${t}：はみ出しなし ${m.over}`); const q = m.txt.match(BADTXT); ok(!q, `${w}px ${t}：表示の崩れた文字なし ${q || ''}`); };
+  for (const g of PAGES) {
+    if (w >= 1024) await p.click(`#tabs [data-p=${g}]`); else if (await p.$(`#bnav [data-p=${g}]`)) await p.click(`#bnav [data-p=${g}]`); else { await p.click('#bnav [data-p=menu]'); await p.click(`#dlg [data-p=${g}]`); }
+    await p.waitForTimeout(80); await chk(g);
+  }
+  // 種類の違う商品の詳細
+  for (const t of ['inc', 'dec', 'check', 'keep', 'ended']) { await p.evaluate((q) => AICO_APP.openItem(AICO_APP.ITEMS.find((x) => x.rec.type === q)), t); await p.waitForTimeout(80); await chk('商品詳細 ' + t); }
+  // 店舗・期間・分類・モードの切り替え
+  for (const [i, s] of ['豊中服部元町一丁目', '吹田豊津中学校前', '新御堂筋上新田', '吹田青山台三丁目'].entries()) for (const mode of ['sc', 'store']) { await p.evaluate(([q, i2, m, g]) => { const S = AICO_APP.ST; Object.assign(S, {store: q, mode: m, per: [0, 1, 2, 'all'][i2], lv: ['div', 'cls', 'scl', 'cat'][i2], cat: ''}); S.cat = AICO_APP.L.groupsOf(S.lv, AICO_APP.ITEMS)[i2]; g.forEach((z) => AICO_APP.go(z)); AICO_APP.go('home'); }, [s, i, mode, PAGES]); await chk(`${s}・${mode}`); }
+  ok(!p.errs.length, `${w}px エラーなし ${p.errs.slice(0, 2)}`); await p.context().close();
+}
+
+async function flows(b) {
+  const p = await open(b, 390); await unlock(p);
+  await p.click('#mode button:nth-child(2)'); ok(/どの店舗/.test(await p.innerText('main')), '店長モードは最初に店舗を選ぶ'); await p.click('main .menu button:nth-child(3)'); ok(await p.evaluate(() => AICO_APP.ST.store === '新御堂筋上新田' && ![...document.querySelectorAll('#fStore option')].some((o) => o.value === '')), '店長モードでは自店舗だけを表示');
+  await p.reload(); await p.waitForFunction(() => window.AICO_APP, null, {timeout: 60000}); ok(await p.evaluate(() => AICO_APP.ST.mode === 'store' && AICO_APP.ST.store === '新御堂筋上新田'), '選んだモードと店舗を記憶');
+  await p.click('.card .nm'); ok(await p.evaluate(() => AICO_APP.ST.page === 'item'), '商品名から詳細へ');
+  const h = await p.innerText('.hero h2'); await p.goBack(); ok(await p.evaluate(() => AICO_APP.ST.page === 'home'), '戻るボタンで元の画面へ'); await p.goForward(); ok(await p.innerText('.hero h2') === h, '進むで同じ商品');
+  // シミュレーター
+  const g = () => p.evaluate(() => document.querySelector('.scen').innerText); const bt = (t) => p.getByRole('button', {name: t, exact: true}).click(); await bt('0に戻す'); const g0 = await g(); await bt('毎日 ＋1'); const g1 = await g(); ok(g0 !== g1, 'シミュレーターの値が変わる'); await p.click('text=複数商品の合計に追加');
+  await p.evaluate(() => AICO_APP.go('sim')); ok(/合計/.test(await p.innerText('main table')), '複数商品の合計に入る');
+  // 対応状況 → 効果検証 → CSV の往復
+  await p.evaluate(() => AICO_APP.go('actions')); await p.selectOption('.card select.st', '2'); await p.evaluate(() => AICO_APP.go('pdca')); ok(/データがまだありません/.test(await p.innerText('main')), '実施日がデータより後なら比較しない');
+  await p.fill('main .card input[type=date]', '2026-12-07'); await p.dispatchEvent('main .card input[type=date]', 'change'); const t = await p.innerText('main'); ok(/まだ判断できません/.test(t) && /言い切れません/.test(t) && !BADTXT.test(t), '前後比較に日数不足と断定できない旨を表示');
+  const [d] = await Promise.all([p.waitForEvent('download'), p.click('text=CSVを書き出す')]), csv = fs.readFileSync(await d.path(), 'utf8'); ok(csv.startsWith('\ufeff') && /対応済み/.test(csv) && !/(^|,)"[=+\-@]/m.test(csv), 'CSVを書き出せる（式として実行される値なし）');
+  const rt = await p.evaluate((c) => { const J = () => JSON.stringify(Object.values(AICO_APP.LOG).map((o) => Object.entries(o).sort())), a = J(); localStorage.removeItem('aico-actions'); for (const k in AICO_APP.LOG) delete AICO_APP.LOG[k]; AICO_APP.importCsv(c); return [a, J()]; }, csv); ok(rt[0] === rt[1], 'CSVを読み込むと元に戻る');
+  await p.evaluate(() => AICO_APP.importCsv('a,b\n1,2')); await p.evaluate(() => { location.hash = '#item/%E0%A4%A'; }); await p.waitForTimeout(100); ok(!p.errs.length, '不正なCSV・URLでもエラーなし ' + p.errs);
+  // 検索・設定・レポート
+  await p.evaluate(() => AICO_APP.go('items')); await p.fill('input[type=search]', 'おにぎり'); await p.waitForTimeout(400); ok((await p.$$eval('main .card .nm', (e) => e.map((x) => x.textContent))).every((x) => /おにぎり/.test(x)), '商品検索');
+  await p.evaluate(() => AICO_APP.go('analysis')); await p.click('text=判定基準'); await p.fill('input[name=waste_rate]', '30'); await p.click('text=保存して再計算'); ok(await p.evaluate(() => AICO_APP.L.SET.waste_rate === 30 && AICO_APP.ITEMS.filter((x) => x.js === 'main').length < 36), '判定基準を変えると抽出が変わる');
+  const rep = await p.evaluate(() => { const A = AICO_APP, out = []; for (const s of ['', ...A.ctx.stores]) { A.ST.mode = 'sc'; A.ST.store = s; out.push(A.report(A.L.scope())); } A.ST.cat = '（なし）'; out.push(A.report(A.L.scope())); return out; }); rep.slice(0, 5).forEach((q, i) => { const ls = q.secs.flatMap((z) => z[1]); ok(q.secs.length === 6 && !BADTXT.test(q.text) && new Set(ls).size === ls.length, `レポート${i}：6項目・重複なし`); }); ok(rep[5].secs.length === 0, 'データなしの条件でも壊れない');
+  await p.context().close();
+}
 
 (async () => {
-  const b = await chromium.launch();
-  // 1) 集計の一致（スクリプトの判定結果・期間合計と画面側の再計算）
-  {
-    const p = await b.newPage();
-    const errs = []; p.on('pageerror', (e) => errs.push(String(e))); p.on('console', (m) => { if (m.type() === 'error') errs.push(m.text()); });
-    await openUnlocked(p);
-    ok(true, '間違ったパスワードでは開かず、正しいパスワードで復号できる');
-    const r = await p.evaluate(() => {
-      const A = window.AICO_APP, I = A.ITEMS;
-      const key = (x) => x.st + '|' + x.name;
-      const pt = [0, 1, 2].map((i) => { const a = A.agg(I, i); return {waste: a['廃棄高'], sales: a['販売高'], wasteDay: a.wasteDay, gross: a['荒利益高'], grossDay: a.grossDay, grossRate: a.gross}; });
-      const T = A.agg(I, 'all'), wc = I.reduce((a, x) => a + x.wasteCost, 0);
-      return {inc: I.filter((x) => x.type === 'inc').map(key), dec: I.filter((x) => x.type === 'dec' && x.sub === 'main').map(key),
-        dow: I.filter((x) => x.type === 'dow').map(key), cont: I.filter((x) => x.sub === 'cont').length, pt,
-        opp: I.filter((x) => x.type === 'inc').reduce((a, x) => a + x.opp, 0),
-        wcTot: T.wasteCost, wcSum: wc, cr: T.costRate, oppG: I.filter((x) => x.type === 'inc').every((x) => x.oppGross <= x.opp && x.oppGross >= 0)};
-    });
-    const same = (a, b) => a.length === b.length && a.every((x) => b.includes(x));
-    ok(same(r.inc, J('chance_items').map((x) => x.id)), `発注増 ${r.inc.length}品 がスクリプトのチャンス商品と一致`);
-    ok(same(r.dec, J('waste_items').map((x) => x.id)), `発注減（通常）${r.dec.length}品 がスクリプトの減らす単品と一致`);
-    ok(same(r.dow, J('mixed_items').map((x) => x.id)), `曜日調整 ${r.dow.length}品 がスクリプトの振り分け単品と一致`);
-    const pt = J('period_total');
-    pt.forEach((x, i) => ok(Math.abs(x['廃棄高'] - r.pt[i].waste) < 1 && Math.abs(x['販売高'] - r.pt[i].sales) < 1 && Math.abs(x['1日廃棄高'] - r.pt[i].wasteDay) < 1, `${x['期間']} の廃棄高・販売高・1日廃棄高が period_total と一致`));
-    pt.forEach((x, i) => ok(Math.abs(x['荒利益高'] - r.pt[i].gross) < 1 && Math.abs(x['1日荒利益高'] - r.pt[i].grossDay) < 1 && Math.abs(x['荒利益率'] - r.pt[i].grossRate * 100) < 0.01, `${x['期間']} の荒利益高 ${x['荒利益高']}・1日荒利益高・荒利益率 ${x['荒利益率']}% がスクリプトと一致`));
-    ok(r.cr > 0.5 && r.cr < 0.9 && Math.abs(r.wcSum - r.wcTot) / r.wcTot < 0.1, `廃棄で失った荒利益（推定）：全体 ${Math.round(r.wcTot)}・単品の合計 ${Math.round(r.wcSum)}（推定原価率 ${(r.cr * 100).toFixed(1)}%）`);
-    ok(r.oppG, '機会損失の荒利益換算は 0以上・機会損失以下');
-    const opp = J('chance_items').reduce((a, x) => a + x['機会売上'], 0);
-    ok(Math.abs(opp - r.opp) < 5, `機会損失の合計 ${Math.round(r.opp)} がスクリプト ${Math.round(opp)} と一致`);
-    console.log(`     継続廃棄（追加分）${r.cont}品`);
-    // DIV／DEPT／CLASS／SUBCLASS：各分類の合計が全体と一致し、絞り込みがKPIの対象に効く
-    const h = await p.evaluate(() => {
-      const A = window.AICO_APP, I = A.ITEMS, tot = A.agg(I, 'all')['廃棄高'];
-      const lv = ['div', 'dept', 'cls', 'scl'].map((l) => { const g = A.groupsOf(l, I); return {l, n: g.length, sum: g.reduce((a, v) => a + A.agg(I.filter((x) => x[l] === v), 'all')['廃棄高'], 0)}; });
-      const nested = I.every((x) => I.filter((y) => y.cls === x.cls).every((y) => y.dept === x.dept && y.div === x.div));
-      A.ST.lv = 'dept'; A.ST.cat = '米飯'; A.render();
-      const k = document.getElementById('kTitle').textContent;
-      const exp = A.agg(I.filter((x) => x.dept === '米飯'), 'all').wasteDay;
-      const shown = [...document.querySelectorAll('#kpis .kpi')].find((e) => /1日平均 廃棄高/.test(e.textContent)).querySelector('.v').textContent;
-      A.ST.cat = ''; A.ST.lv = 'cat'; A.render();
-      return {tot, lv, nested, k, exp: '¥' + Math.round(exp).toLocaleString('ja-JP'), shown};
-    });
-    h.lv.forEach((x) => ok(Math.abs(x.sum - h.tot) < 1, `${x.l}：${x.n}分類の廃棄高合計が全体 ${Math.round(h.tot)} と一致`));
-    ok(h.nested, 'CLASS は1つの DEPT・DIV にだけ属する（階層が入れ子）');
-    ok(/DEPT 米飯/.test(h.k) && h.shown === h.exp, `DEPT 米飯で絞ると KPI（1日廃棄高 ${h.shown}）が米飯だけの集計 ${h.exp} になる`);
-    // 推移の日別データ（店舗×日）の廃棄高・荒利益高の合計が期間合計と一致
-    const dd = J('days'), cols = JSON.parse(fs.readFileSync(path.join(ROOT, 'report', 'data', 'days.json'), 'utf8')).cols;
-    const sumBy = (k) => dd.reduce((a, r) => a + r[cols.indexOf(k)], 0);
-    ok(Math.abs(sumBy('廃棄高') - pt.reduce((a, x) => a + x['廃棄高'], 0)) < 1 && Math.abs(sumBy('荒利益高') - pt.reduce((a, x) => a + x['荒利益高'], 0)) < 1, `日別データの廃棄高 ${sumBy('廃棄高')}・荒利益高 ${sumBy('荒利益高')} が期間合計と一致`);
-    ok(errs.length === 0, 'コンソールエラーなし ' + errs.join(' / '));
-    await p.close();
-  }
-  // 2) 画面幅ごとの表示（横スクロール・はみ出し）
-  for (const w of [375, 390, 430, 768, 1280]) {
-    const p = await b.newPage({viewport: {width: w, height: 860}});
-    const errs = []; p.on('pageerror', (e) => errs.push(String(e)));
-    await openUnlocked(p);
-    const pages = ['overview', 'inc', 'dec', 'dow', 'detail'];
-    for (let i = 0; i < pages.length; i++) {
-      const sel = w >= 1024 ? `#tabs button:nth-child(${i + 1})` : `#bnav button:nth-child(${i + 1})`;
-      await p.click(sel); await p.waitForTimeout(120);
-      const m = await p.evaluate(() => {
-        const vw = document.documentElement.clientWidth;
-        const over = [...document.querySelectorAll('main *')].filter((e) => { if (e.closest('.tw') || !e.offsetParent) return false; const r = e.getBoundingClientRect(); return r.width > 0 && (r.right > vw + 1 || r.left < -1); }).slice(0, 3).map((e) => e.className || e.tagName);
-        return {sw: document.documentElement.scrollWidth, vw, over};
-      });
-      ok(m.sw <= m.vw && m.over.length === 0, `${w}px ${pages[i]}：横スクロールなし（scrollWidth ${m.sw} / ${m.vw}）${m.over.length ? ' はみ出し:' + m.over.join(',') : ''}`);
-      if (OUT) await p.screenshot({path: path.join(OUT, `${w}_${pages[i]}.png`), fullPage: true});
-    }
-    // 詳細の集計単位タブ（報告カテゴリ／DIV／DEPT／CLASS／SUBCLASS）
-    for (let t = 1; t <= 5; t++) {
-      await p.click(`#lvTabs button:nth-child(${t})`); await p.waitForTimeout(80);
-      const m = await p.evaluate(() => ({sw: document.documentElement.scrollWidth, vw: document.documentElement.clientWidth, rows: document.querySelectorAll('#catTable tr').length, th: document.getElementById('catTh').textContent}));
-      ok(m.sw <= m.vw && m.rows > 0, `${w}px 詳細 ${m.th}タブ：${m.rows}行・横スクロールなし`);
-      if (OUT) await p.screenshot({path: path.join(OUT, `${w}_detail_${m.th}.png`), fullPage: false});
-    }
-    // CLASS タブの行を押すと、その CLASS で絞り込まれる
-    await p.click('#lvTabs button:nth-child(4)');
-    await p.click(w >= 1024 ? '#catTable tr:first-child' : '#catCards .cc:first-child'); await p.waitForTimeout(80);
-    const f = await p.evaluate(() => ({v: document.getElementById('fCat').value, lv: window.AICO_APP.ST.lv}));
-    ok(f.lv === 'cls' && f.v.startsWith('cls\t'), `${w}px CLASS の行を押すと上部の分類が ${f.v.replace('\t', '：')} に切り替わる`);
-    await p.selectOption('#fCat', ''); await p.click('#lvTop button:nth-child(1)');
-    // 上部の階層タブ：押すとプルダウンがその階層の値だけになり、詳細の集計単位も切り替わる
-    for (const [t, n] of [[2, 3], [3, 7], [4, 25], [5, 65], [1, 20]]) {
-      await p.click(`#lvTop button:nth-child(${t})`);
-      const q = await p.evaluate(() => ({opts: document.getElementById('fCat').options.length - 1, lb: document.getElementById('fCatLb').textContent, glv: window.AICO_APP.ST.glv, lv: window.AICO_APP.ST.lv, sw: document.documentElement.scrollWidth, vw: document.documentElement.clientWidth}));
-      ok(q.opts === n && q.glv === q.lv && q.sw <= q.vw, `${w}px 上部タブ「${q.lb}」：プルダウン${q.opts}件・詳細も同じ単位・横スクロールなし`);
-    }
-    // 店舗・期間・カテゴリを切り替えてもエラーが出ない
-    for (const s of ['豊中服部元町一丁目', '吹田豊津中学校前', '新御堂筋上新田', '吹田青山台三丁目', '']) {
-      await p.selectOption('#fStore', s); await p.selectOption('#fPer', '1'); { const t = s.length % 5, v = ['cat\tおにぎり', 'div\tデリカ', 'dept\t米飯', 'cls\tおにぎり', 'scl\tサンドイッチ'][t]; await p.click(`#lvTop button:nth-child(${t + 1})`); await p.selectOption('#fCat', v); }
-      for (let i = 0; i < 5; i++) { await p.click(w >= 1024 ? `#tabs button:nth-child(${i + 1})` : `#bnav button:nth-child(${i + 1})`); }
-      await p.selectOption('#fPer', 'all'); await p.selectOption('#fCat', '');
-    }
-    // 店舗別の推移（折れ線）：指標・単位を全部切り替えてもはみ出さず、データのある4店舗だけを描く
-    await p.click(w >= 1024 ? '#tabs button:nth-child(1)' : '#bnav button:nth-child(1)');
-    for (let m = 1; m <= 6; m++) for (let u = 1; u <= 3; u++) {
-      await p.click(`#trMetric button:nth-child(${m})`); await p.click(`#trUnit button:nth-child(${u})`);
-      const q = await p.evaluate(() => ({paths: document.querySelectorAll('#trChart path').length, lab: [...document.querySelectorAll('#trChart svg > text')].map((t) => t.textContent).join(' '), sw: document.documentElement.scrollWidth, vw: document.documentElement.clientWidth, m: document.querySelector('#trMetric [aria-pressed=true]').textContent, u: document.querySelector('#trUnit [aria-pressed=true]').textContent}));
-      if (m === 1 || u === 1) ok(q.paths === 4 && !/朝日町/.test(q.lab) && q.sw <= q.vw, `${w}px 推移 ${q.m}・${q.u}：4店舗の線・朝日町なし・横スクロールなし`);
-    }
-    ok(errs.length === 0, `${w}px 店舗・期間・分類（カテゴリ／DIV／DEPT／CLASS／SUBCLASS）切り替えでエラーなし ${errs.join(' / ')}`);
-    await p.close();
-  }
-  await b.close();
-  console.log(fail ? `\n${fail}件の失敗` : '\nすべて合格');
-  process.exit(fail ? 1 : 0);
+  const b = await chromium.launch(), t = Date.now(), run = (f, ...a) => f(b, ...a).catch((e) => { fail++; console.log(`FAIL ${f.name} ${a}: ${e.message.split('\n').slice(0, 3).join(' ')}`); });
+  await Promise.all([run(numbers), run(flows)]); await Promise.all([375, 390, 430].map((w) => run(width, w))); await Promise.all([768, 1024, 1440].map((w) => run(width, w)));
+  await b.close(); console.log(`${n}項目中 ${fail}件の失敗（${((Date.now() - t) / 1000).toFixed(0)}秒）`); process.exit(fail ? 1 : 0);
 })();

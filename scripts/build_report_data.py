@@ -74,11 +74,24 @@ def to_min(t):
         return np.nan
 
 
+def extend_periods(last_day):
+    """PERIODS の最終日より後のデータがあれば、月曜始まりの週を自動で追加し、比較対象（PREV/CUR）を直近2期間にする。"""
+    global PREV, CUR
+    end = pd.Timestamp(PERIODS[-1][2])
+    while end < last_day:
+        s = end + pd.Timedelta(days=1)
+        e = min(s + pd.Timedelta(days=6 - s.dayofweek), last_day)
+        PERIODS.append((f'{s.month}/{s.day}-{e.month}/{e.day}', s.strftime('%Y-%m-%d'), e.strftime('%Y-%m-%d')))
+        end = e
+    PREV, CUR = PERIODS[-2][0], PERIODS[-1][0]
+
+
 def load(paths):
     d = pd.concat([pd.read_csv(p, encoding='cp932', na_values=['*'], dtype={'品切時刻': str}) for p in paths],
                   ignore_index=True)
     d = d[d['店舗名'].isin(STORES)].copy()
     d['date'] = pd.to_datetime(d['年月日'])
+    extend_periods(d.date.max())
     d['期間'] = None
     for name, s, e in PERIODS:
         d.loc[(d.date >= s) & (d.date <= e), '期間'] = name
@@ -143,6 +156,8 @@ def build(d, input_label):
     # 画面側で判定基準を変えて再判定するための明細（店舗×単品の合計・期間別・曜日別）
     out['items'] = build_items(d)
     out['days'] = build_days(d)
+    out['daily'] = build_daily(d)
+    out['quality'] = build_quality(d)
     out['meta'] = {
         'stores': STORES, 'periods': [{'期間': p, '開始': s, '終了': e, '日数': int(nd.get(p, 0))} for p, s, e in PERIODS],
         'prev': PREV, 'cur': CUR, 'categories': CATEGORIES, 'class_map': CLASS_MAP,
@@ -152,6 +167,8 @@ def build(d, input_label):
                        'waste_rate': WASTE_RATE, 'waste_yen': WASTE_YEN, 'waste_early_rate': WASTE_EARLY_RATE,
                        'chain_min_stores': CHAIN_MIN_STORES, 'lunch_peak_min': LUNCH_PEAK_MIN},
         'input': input_label,
+        'generated': pd.Timestamp.now(tz='Asia/Tokyo').strftime('%Y-%m-%d'),
+        'last_day': d.date.max().strftime('%Y-%m-%d'),
     }
     return out
 
@@ -212,20 +229,73 @@ def build_items(d):
             'stats': ITEM_STATS, 'periods': pnames, 'dows': list(DOW), 'rows': rows}
 
 
+DAILY_COLS = ['日', '仕入数', '販売数', '廃棄数', '品切分', '在庫数', '販売高', '廃棄高', '荒利益高']
+
+
+def build_daily(d):
+    """店舗×単品×日の明細。画面側の推奨・機会損失・シミュレーションはすべてこの明細から計算する。
+
+    品切分は品切時刻（0時からの分、品切れなしは -1）。在庫数は閉店時在庫（空欄は None のまま渡し、0 と区別する）。
+    同じ日・同じ単品が価格改定などで2行に分かれているものは1行に合算する。
+    """
+    k = ['店舗名', 'DIV名', 'DEPT名', 'CLASS名', 'SUBCLASS名', '報告カテゴリ', '商品名']
+    d = d.copy()
+    d['報告カテゴリ'] = d['報告カテゴリ'].fillna('（対応なし）')
+    active = (d[['仕入数', '販売数', '廃棄数']].sum(axis=1) > 0) | (d.品切回数 > 0)
+    a = d[active].copy()
+    a['仕入売価'] = pd.to_numeric(a['仕入売価'], errors='coerce')
+    a['単価'] = a.仕入売価 / a.仕入数.replace(0, np.nan)
+    a['so'] = a.soT.where(a.品切回数 > 0)
+    dates = sorted(d.date.unique())
+    di = {x: i for i, x in enumerate(dates)}
+    g = a.groupby(k + ['date'], sort=False).agg(
+        b=('仕入数', 'sum'), s=('販売数', 'sum'), w=('廃棄数', 'sum'), so=('so', 'min'),
+        st=('在庫数', lambda v: v.sum(min_count=1)), y=('販売高', 'sum'), wy=('廃棄高', 'sum'), g=('荒利益高', 'sum')).reset_index()
+    price = a.groupby(k).単価.median()
+    rows = []
+    for key, x in g.sort_values('date').groupby(k, sort=False):
+        flat = []
+        for r in x.itertuples():
+            flat.append([di[r.date], int(r.b), int(r.s), int(r.w), -1 if pd.isna(r.so) else int(r.so),
+                         None if pd.isna(r.st) else int(r.st), int(r.y), int(r.wy), int(r.g)])
+        p = price.get(key, np.nan)
+        rows.append([STORES.index(key[0]), *key[1:], None if pd.isna(p) else round(float(p)), flat])
+    return {'dates': [pd.Timestamp(x).strftime('%Y-%m-%d') for x in dates], 'cols': DAILY_COLS,
+            'item_cols': ['店舗', 'DIV名', 'DEPT名', 'CLASS名', 'SUBCLASS名', '報告カテゴリ', '商品名', '標準売価', '明細'], 'rows': rows}
+
+
+def build_quality(d):
+    """データ品質の点検結果（画面の「データの信頼性」に表示）。"""
+    act = d[(d[['仕入数', '販売数', '廃棄数']].sum(axis=1) > 0) | (d.品切回数 > 0)]
+    key = ['店舗名', 'CLASS名', 'SUBCLASS名', '商品名', 'date']
+    return {
+        '読込行数': int(len(d)), '実績のある行数': int(len(act)),
+        '同じ店・日・商品で2行に分かれていた件数': int(act.duplicated(key).sum()),
+        '完全に同じ内容の空行': int(d.duplicated().sum()),
+        '販売数・仕入数・廃棄数のマイナス': int((act[['仕入数', '販売数', '廃棄数']] < 0).any(axis=1).sum()),
+        '在庫数のマイナス': int((act.在庫数 < 0).sum()),
+        '在庫数の空欄（品切れ日）': int((act.在庫数.isna() & (act.品切回数 > 0)).sum()),
+        '在庫数の空欄（品切れなし）': int((act.在庫数.isna() & (act.品切回数 == 0)).sum()),
+        '販売0で品切れの行': int(((act.品切回数 > 0) & (act.販売数 == 0)).sum()),
+        '荒利益高がマイナスの行': int((act.荒利益高 < 0).sum()),
+    }
+
+
 def build_cat_store(d, nd):
     c = d[d.報告カテゴリ.notna()]
+    total_label = f'{int(nd.sum())}日計'
     cols = ['販売高', '販売数', '廃棄数', '廃棄高', '荒利益高']
     frames = []
     for st_label, sub in [('4店合計', c)] + [(s, c[c.店舗名 == s]) for s in STORES]:
         g = sub.groupby(['期間', '報告カテゴリ'])[cols].sum()
         a = sub.groupby('報告カテゴリ')[cols].sum()
-        a['期間'] = '28日計'
+        a['期間'] = total_label
         g = pd.concat([g.reset_index(), a.reset_index()], ignore_index=True)
         g['店舗名'] = st_label
         frames.append(g)
     g = pd.concat(frames, ignore_index=True)
     days = dict(nd)
-    days['28日計'] = int(nd.sum())
+    days[total_label] = int(nd.sum())
     g['日数'] = g.期間.map(days)
     g['日販売高'] = g.販売高 / g.日数
     den = g.販売数 + g.廃棄数
@@ -251,7 +321,7 @@ def build_cat_store(d, nd):
             '廃棄率前週差': r0(wb - wa, 1) if not (pd.isna(wa) or pd.isna(wb)) else None,
         })
     order = {s: i for i, s in enumerate(['4店合計'] + STORES)}
-    porder = {p: i for i, p in enumerate(['28日計'] + [p for p, _, _ in PERIODS])}
+    porder = {p: i for i, p in enumerate([total_label] + [p for p, _, _ in PERIODS])}
     rows.sort(key=lambda x: (order[x['店舗名']], porder[x['期間']], x['並び順']))
     return rows
 
@@ -354,7 +424,7 @@ def main():
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     for name, rows in data.items():
-        if name in ('items', 'meta', 'days'):
+        if name in ('items', 'meta', 'days', 'daily', 'quality'):
             (out / f'{name}.json').write_text(json.dumps(rows, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
             continue
         (out / f'{name}.json').write_text(json.dumps({'rows': rows, 'input': label}, ensure_ascii=False, indent=1),
@@ -362,7 +432,8 @@ def main():
     (out / 'data.js').write_text('window.AICO_DATA = ' + json.dumps(data, ensure_ascii=False, separators=(',', ':'))
                                  + ';\n', encoding='utf-8')
     if a.password:
-        write_encrypted(out / 'data.enc.js', data, a.password)
+        # 画面が使うものだけを暗号化して渡す（集計済みの表は画面側で明細から計算できるので含めない）
+        write_encrypted(out / 'data.enc.js', {k: data[k] for k in ('meta', 'days', 'daily', 'quality')}, a.password)
         print('data.enc.js を暗号化して出力しました（公開してよいのはこのファイルだけです）')
     else:
         print('注意: --password を指定していないため data.enc.js は更新していません')
